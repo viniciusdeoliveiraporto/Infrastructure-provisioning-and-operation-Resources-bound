@@ -1,8 +1,7 @@
 services:
   cpu-bound:
     build:
-      context: .
-      dockerfile: apps/cpu-bound/Dockerfile
+      context: ./apps/cpu-bound
     image: matheusgaldinoo/cpu-bound:1.0
     container_name: app-cpu-bound
     restart: unless-stopped
@@ -15,8 +14,7 @@ services:
 
   io-bound:
     build:
-      context: .
-      dockerfile: apps/io-bound/Dockerfile
+      context: ./apps/io-bound
     image: viniciusportoccc/io-bound:1.0
     container_name: app-io-bound
     restart: unless-stopped
@@ -29,8 +27,7 @@ services:
 
   memory-bound:
     build:
-      context: .
-      dockerfile: apps/memory-bound/Dockerfile
+      context: ./apps/memory-bound
     image: lazaroqueiroz/memory-bound:1.0
     container_name: app-memory-bound
     restart: unless-stopped
