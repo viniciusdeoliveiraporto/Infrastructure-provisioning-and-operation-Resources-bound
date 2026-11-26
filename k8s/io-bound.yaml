@@ -15,9 +15,6 @@ metadata:
   name: io-bound
 spec:
   replicas: 1
-  # O pod antigo sai antes do novo, para os dois nao usarem o volume juntos
-  strategy:
-    type: Recreate
   selector:
     matchLabels:
       app: io-bound
