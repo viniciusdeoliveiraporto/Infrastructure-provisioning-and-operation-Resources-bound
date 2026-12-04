@@ -1,0 +1,24 @@
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: io-bound-balanced
+  namespace: default
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: io-bound
+  updatePolicy:
+    updateMode: Recreate
+  resourcePolicy:
+    containerPolicies:
+      - containerName: io-bound
+        controlledResources:
+          - cpu
+          - memory
+        minAllowed:
+          cpu: 100m
+          memory: 64Mi
+        maxAllowed:
+          cpu: "1"
+          memory: 512Mi
