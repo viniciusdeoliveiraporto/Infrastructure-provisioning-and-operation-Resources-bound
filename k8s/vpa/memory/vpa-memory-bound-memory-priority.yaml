@@ -13,6 +13,7 @@ spec:
   resourcePolicy:
     containerPolicies:
       - containerName: memory-bound
+        controlledValues: RequestsOnly   # nao reduz o limit junto (evita throttling)
         controlledResources:
           - cpu
           - memory
