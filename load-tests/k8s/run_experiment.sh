@@ -3,6 +3,7 @@
 # Roda do NOTEBOOK. O gerador de carga roda NA VM (LG_ON_VM=1, padrao): o caminho VM->notebook limita o download a ~2 MB/s e
 # distorce o io. LG_ON_VM=0 volta ao gerador no notebook e exige o tunel ssh -L 30001/30002/30003 -> VM (ver ROTEIRO.md).
 # Um mecanismo por vez: limpa HPA/VPA, reinicia a app, aplica a politica, mede, limpa.
+# SUB=1 (so cpu): deployment comeca sub-provisionado (request 100m / limit 200m); usar com os VPAs de k8s/vpa/cpu/sub/.
 # Logs: results/<app>/<config>/run.log (tudo), results/progress.log (1 linha por evento), <dir>/status (RUNNING|OK|FAIL).
 set -Eeuo pipefail
 APP=$1; POL=$2; STAGES=${3:-}
@@ -15,6 +16,16 @@ SSH="ssh $SSHO $VM_USER@$VM_HOST"
 declare -A DEP=([cpu]=cpu-bound [io]=io-bound [mem]=memory-bound)
 declare -A PORT=([cpu]=30001 [io]=30002 [mem]=30003)
 D=${DEP[$APP]}; NAME=$( [ "$POL" = baseline ] && echo baseline || basename "$POL" .yaml )
+SUB=${SUB:-0}
+if [ "$SUB" = 1 ]; then
+  [ "$APP" = cpu ] || { echo "SUB=1 so vale para cpu"; exit 1; }
+  [[ "$NAME" == *-sub ]] || NAME="$NAME-sub"   # nao sobrescreve os resultados normais
+  # 2 rps ja satura 200m e termina com limit > 1 core; 3 rps acumularia fila alem do prazo do run_lg
+  VPA_LEARN_STAGES=${VPA_LEARN_STAGES:-2:${VPA_LEARN_SECS:-600}}
+  STAGES=${STAGES:-0.5:90,1.5:150,3:150,0.2:240}   # 200m sustenta ~0.7 rps; 1 core ~3.5 rps
+fi
+# saturado, o /health estoura 1 s e o unico pod sairia do Service; failureThreshold alto evita (3 = padrao do k8s)
+probe(){ echo "kubectl patch deploy/$D -p '{\"spec\":{\"template\":{\"spec\":{\"containers\":[{\"name\":\"$D\",\"readinessProbe\":{\"failureThreshold\":$1}}]}}}}'"; }
 [ "${VPA_LEARN:-0}" = 1 ] && [[ "$POL" == *vpa* ]] && NAME="$NAME-aprendizado"
 NAME="$NAME${TAG:+-$TAG}"   # TAG=r2 (repeticao), TAG=pico, ...
 OUT=$HERE/results/$APP/$NAME; mkdir -p "$OUT"; PROG=$HERE/results/progress.log
@@ -40,6 +51,8 @@ cleanup(){ local rc=$?
   [ -n "$WCH" ] && kill $WCH 2>/dev/null; [ -n "$COL" ] && { pkill -P $COL 2>/dev/null; kill $COL 2>/dev/null; }
   # [c]ollect: o padrao nao casa com a propria linha de comando do shell remoto (antes o pkill matava o shell e o delete nunca rodava)
   $SSH 'pkill -f "[c]ollect.sh"; pkill -f "[l]oadgen.py"; kubectl delete hpa,vpa --all' >> "$OUT/cleanup.log" 2>&1 || log "AVISO: cleanup remoto falhou (ver cleanup.log); HPA/VPA podem ter sobrado"
+  # volta ao manifest; o pod novo tambem descarta a fila que sobrou no antigo (derrubaria o /health do proximo teste)
+  [ "$SUB" = 1 ] && { $SSH "kubectl apply -f ~/Infrastructure-provisioning-and-operation-Resources-bound/k8s/$D.yaml && $(probe 3) && kubectl rollout status deploy/$D --timeout=180s" >> "$OUT/cleanup.log" 2>&1 || log "AVISO: $D pode ter ficado sub-provisionado (ver cleanup.log)"; }
   if [ $rc -ne 0 ]; then echo FAIL > "$OUT/status"; log "FALHOU (exit $rc). Log completo: $OUT/run.log"; fi; }
 trap 'log "ERRO na linha $LINENO: $BASH_COMMAND"' ERR
 trap cleanup EXIT
@@ -62,8 +75,16 @@ $SSH 'kubectl get nodes --no-headers' >/dev/null || { log "ERRO: sem acesso ao c
 log "[2/6] reset: apaga HPA/VPA, 1 replica em todas as apps, reinicia $D"
 $SSH "kubectl delete hpa,vpa --all >/dev/null 2>&1 || true; kubectl scale deploy --all --replicas=1 >/dev/null; cd ~/Infrastructure-provisioning-and-operation-Resources-bound/k8s && kubectl apply -f $D.yaml >/dev/null && kubectl rollout restart deploy/$D >/dev/null && kubectl rollout status deploy/$D --timeout=120s"
 [ "$APP" = io ] && $SSH "kubectl exec deploy/$D -- sh -c 'rm -f /data/io-bound/storage/*'" && log "      arquivos do PVC removidos"
+if [ "$SUB" = 1 ]; then
+  log "      SUB=1: request cpu=100m, limit cpu=200m"
+  $SSH "kubectl set resources deploy/$D --requests=cpu=100m --limits=cpu=200m && $(probe 1000) && kubectl rollout status deploy/$D --timeout=180s"
+fi
 
 log "[3/6] aplicando politica: ${POL##*/}"
+if [ "$SUB" = 1 ] && [[ "$POL" == *vpa* ]]; then
+  # o recommender guarda o historico mesmo apos apagar o VPA; sem zerar, amostras antigas seguram a recomendacao
+  $SSH "kubectl delete verticalpodautoscalercheckpoints --all && kubectl -n kube-system rollout restart deploy/vpa-recommender && kubectl -n kube-system rollout status deploy/vpa-recommender --timeout=120s"
+fi
 if [ "$POL" != baseline ]; then
   scp -q -P $VM_PORT -i $VM_KEY -o IdentitiesOnly=yes "$POL" $VM_USER@$VM_HOST:/tmp/policy.yaml
   $SSH "kubectl apply -f /tmp/policy.yaml"; cp "$POL" "$OUT/policy.yaml"

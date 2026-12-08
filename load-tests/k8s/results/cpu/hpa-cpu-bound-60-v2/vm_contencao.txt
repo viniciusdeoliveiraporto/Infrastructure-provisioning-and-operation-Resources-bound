@@ -1,1 +1,0 @@
-steal_max=0% cpu_media=30% load1_max=3.15 amostras=96

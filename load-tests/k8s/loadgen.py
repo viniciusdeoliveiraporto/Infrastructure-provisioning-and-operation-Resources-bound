@@ -52,16 +52,14 @@ def one(conn):
     return r.status
 
 def worker():
-    conn = http.client.HTTPConnection(a.host, a.port, timeout=60)
     while True:
         sched, stage = q.get()
         if sched is None: return
-        try:
-            try: st = one(conn)
-            except (http.client.RemoteDisconnected, ConnectionError):  # keep-alive fechado pelo servidor: 1 retry
-                conn.close(); conn = http.client.HTTPConnection(a.host, a.port, timeout=60); st = one(conn)
-        except Exception as e:
-            errs.add(repr(e)[:80]); st = 0; conn.close(); conn = http.client.HTTPConnection(a.host, a.port, timeout=60)
+        # conexao TCP nova por requisicao: o kube-proxy so balanceia conexoes, keep-alive prendia a carga em um pod
+        conn = http.client.HTTPConnection(a.host, a.port, timeout=60)
+        try: st = one(conn)
+        except Exception as e: errs.add(repr(e)[:80]); st = 0
+        finally: conn.close()
         with rows_lock: rows.append((round(sched - t0, 3), stage, round((time.time() - sched) * 1000, 1), st))
 
 sent = [0]; stage_now = [0]; stop = threading.Event()

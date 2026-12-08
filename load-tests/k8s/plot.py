@@ -31,7 +31,9 @@ def run(d):
         rows = [x for x in req if int(x["stage"]) == i]
         lat = [float(x["latency_ms"]) for x in rows if x["status"] in ("200", "201", "204")]
         err = sum(1 for x in rows if x["status"] not in ("200", "201", "204", "404"))
-        sm[i] = dict(rps_alvo=rps, dur=secs, reqs=len(rows), rps_real=round(len(lat) / secs, 2), p50=rnd(pct(lat, .5)), p95=rnd(pct(lat, .95)), p99=rnd(pct(lat, .99)), erros=err)
+        # vazao = respostas ok CONCLUIDAS dentro da janela do estagio, nao as enviadas nele
+        done = sum(1 for x in req if x["status"] in ("200", "201", "204") and bounds[i] <= float(x["t"]) + float(x["latency_ms"]) / 1000 < bounds[i + 1])
+        sm[i] = dict(rps_alvo=rps, dur=secs, reqs=len(rows), rps_real=round(done / secs, 2), p50=rnd(pct(lat, .5)), p95=rnd(pct(lat, .95)), p99=rnd(pct(lat, .99)), erros=err)
     # series do cluster (somando pods do deployment alvo)
     dep = {"cpu": "cpu-bound", "io": "io-bound", "mem": "memory-bound"}[d.rstrip("/").split("/")[-2]]
     rep, des, cpu, mem, rcpu = [], [], defaultdict(float), defaultdict(float), []
@@ -59,10 +61,10 @@ def run(d):
     ax[0].set_title(os.path.relpath(d).replace("results/", "") + "  (linhas = mudança de nível de carga: " + " → ".join(f"{r:g} rps" for r, _ in stages) + ")", fontsize=9)
     fig.tight_layout(); fig.savefig(f"{d}/grafico.png", dpi=110); plt.close(fig)
     with open(f"{d}/resumo.csv", "w", newline="") as f:
-        wr = csv.writer(f); wr.writerow(["estagio"] + list(sm[0].keys()) + ["replicas_max", "cpu_max_m", "mem_max_Mi"])
+        wr = csv.writer(f); wr.writerow(["estagio"] + list(sm[0].keys()) + ["replicas_max", "cpu_max_m", "mem_max_Mi", "n404"])
         for i, s in sm.items():
             lo, hi = bounds[i], bounds[i + 1]
-            wr.writerow([i] + list(s.values()) + [max([r for t, r in rep if lo <= t < hi] or [0]), max([v for t, v in cpu.items() if lo <= t < hi] or [0]), max([v for t, v in mem.items() if lo <= t < hi] or [0])])
+            wr.writerow([i] + list(s.values()) + [max([r for t, r in rep if lo <= t < hi] or [0]), max([v for t, v in cpu.items() if lo <= t < hi] or [0]), max([v for t, v in mem.items() if lo <= t < hi] or [0]), sum(1 for x in req if int(x["stage"]) == i and x["status"] == "404")])
     print(open(f"{d}/resumo.csv").read())
 
 for d in sys.argv[1:]: run(d.rstrip("/"))
