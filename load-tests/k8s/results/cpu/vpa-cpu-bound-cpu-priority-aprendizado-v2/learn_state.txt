@@ -1,0 +1,60 @@
+Name:         cpu-bound-cpu
+Namespace:    default
+Labels:       <none>
+Annotations:  <none>
+API Version:  autoscaling.k8s.io/v1
+Kind:         VerticalPodAutoscaler
+Metadata:
+  Creation Timestamp:  2026-12-07T19:46:42Z
+  Generation:          1
+  Resource Version:    950155
+  UID:                 c0184e2f-ae3e-4c05-bce7-604d88a952de
+Spec:
+  Resource Policy:
+    Container Policies:
+      Container Name:  cpu-bound
+      Controlled Resources:
+        cpu
+        memory
+      Controlled Values:  RequestsOnly
+      Max Allowed:
+        Cpu:     2
+        Memory:  256Mi
+      Min Allowed:
+        Cpu:     250m
+        Memory:  64Mi
+  Target Ref:
+    API Version:  apps/v1
+    Kind:         Deployment
+    Name:         cpu-bound
+  Update Policy:
+    Update Mode:  Recreate
+Status:
+  Conditions:
+    Last Transition Time:  2026-12-07T19:47:26Z
+    Status:                True
+    Type:                  RecommendationProvided
+  Observed Generation:     1
+  Recommendation:
+    Container Recommendations:
+      Container Name:  cpu-bound
+      Lower Bound:
+        Cpu:     250m
+        Memory:  250Mi
+      Target:
+        Cpu:     250m
+        Memory:  250Mi
+      Uncapped Target:
+        Cpu:     35m
+        Memory:  250Mi
+      Upper Bound:
+        Cpu:     765m
+        Memory:  250Mi
+Events:
+  Type    Reason      Age    From         Message
+  ----    ------      ----   ----         -------
+  Normal  EvictedPod  4m46s  vpa-updater  VPA Updater evicted Pod cpu-bound-5ddd6854d6-slwlb to apply resource recommendation.
+NAME                           READY   STATUS    RESTARTS   AGE     IP             NODE       NOMINATED NODE   READINESS GATES
+cpu-bound-5ddd6854d6-hgb28     1/1     Running   0          4m46s   10.244.0.131   minikube   <none>           <none>
+io-bound-658df4d789-lnpms      1/1     Running   0          144m    10.244.0.119   minikube   <none>           <none>
+memory-bound-bbf9bb467-l27w4   1/1     Running   0          5h18m   10.244.0.95    minikube   <none>           <none>

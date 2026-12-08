@@ -1,0 +1,60 @@
+Name:         io-bound-balanced
+Namespace:    default
+Labels:       <none>
+Annotations:  <none>
+API Version:  autoscaling.k8s.io/v1
+Kind:         VerticalPodAutoscaler
+Metadata:
+  Creation Timestamp:  2026-12-07T17:22:51Z
+  Generation:          1
+  Resource Version:    940684
+  UID:                 2a274aec-053a-4377-896f-0cb94eee257e
+Spec:
+  Resource Policy:
+    Container Policies:
+      Container Name:  io-bound
+      Controlled Resources:
+        cpu
+        memory
+      Controlled Values:  RequestsOnly
+      Max Allowed:
+        Cpu:     1
+        Memory:  512Mi
+      Min Allowed:
+        Cpu:     100m
+        Memory:  64Mi
+  Target Ref:
+    API Version:  apps/v1
+    Kind:         Deployment
+    Name:         io-bound
+  Update Policy:
+    Update Mode:  Recreate
+Status:
+  Conditions:
+    Last Transition Time:  2026-12-07T17:23:26Z
+    Status:                True
+    Type:                  RecommendationProvided
+  Observed Generation:     1
+  Recommendation:
+    Container Recommendations:
+      Container Name:  io-bound
+      Lower Bound:
+        Cpu:     100m
+        Memory:  250Mi
+      Target:
+        Cpu:     100m
+        Memory:  250Mi
+      Uncapped Target:
+        Cpu:     25m
+        Memory:  250Mi
+      Upper Bound:
+        Cpu:     239m
+        Memory:  325936073
+Events:
+  Type    Reason      Age   From         Message
+  ----    ------      ----  ----         -------
+  Normal  EvictedPod  4m1s  vpa-updater  VPA Updater evicted Pod io-bound-5894947d4d-9csnp to apply resource recommendation.
+NAME                           READY   STATUS    RESTARTS   AGE    IP             NODE       NOMINATED NODE   READINESS GATES
+cpu-bound-5b558f68bd-dvmbz     1/1     Running   0          14h    10.244.0.78    minikube   <none>           <none>
+io-bound-5894947d4d-6xrbr      1/1     Running   0          4m1s   10.244.0.118   minikube   <none>           <none>
+memory-bound-bbf9bb467-l27w4   1/1     Running   0          173m   10.244.0.95    minikube   <none>           <none>

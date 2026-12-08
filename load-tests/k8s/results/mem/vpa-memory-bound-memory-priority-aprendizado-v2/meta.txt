@@ -1,0 +1,3 @@
+fim_local=2026-12-07 19:59:27 -03 gerador=vm
+vm:  22:59:11 up 13 days, 22:16,  2 users,  load average: 2.10, 2.02, 1.38
+steal_max=0% cpu_media=14% load1_max=3.81 amostras=96

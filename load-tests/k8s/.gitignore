@@ -1,0 +1,14 @@
+vm.env
+__pycache__/
+# resultados: so o resumo de cada execucao; logs brutos e execucoes descartadas (_*) ficam fora
+results/**
+!results/**/
+!results/comparativo*
+!results/*/*/resumo.csv
+!results/*/*/grafico.png
+!results/*/*/stages.txt
+!results/*/*/policy.yaml
+!results/*/*/meta.txt
+!results/*/*/vm_contencao.txt
+!results/*/*/learn_state.txt
+results/_*/

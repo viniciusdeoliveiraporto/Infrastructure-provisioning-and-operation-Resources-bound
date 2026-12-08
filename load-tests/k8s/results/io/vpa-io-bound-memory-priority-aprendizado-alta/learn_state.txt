@@ -1,0 +1,60 @@
+Name:         io-bound-memory
+Namespace:    default
+Labels:       <none>
+Annotations:  <none>
+API Version:  autoscaling.k8s.io/v1
+Kind:         VerticalPodAutoscaler
+Metadata:
+  Creation Timestamp:  2026-12-08T01:31:18Z
+  Generation:          1
+  Resource Version:    972532
+  UID:                 d820220e-84e1-4e63-89c3-6024cde25e8d
+Spec:
+  Resource Policy:
+    Container Policies:
+      Container Name:  io-bound
+      Controlled Resources:
+        cpu
+        memory
+      Controlled Values:  RequestsOnly
+      Max Allowed:
+        Cpu:     500m
+        Memory:  1Gi
+      Min Allowed:
+        Cpu:     100m
+        Memory:  128Mi
+  Target Ref:
+    API Version:  apps/v1
+    Kind:         Deployment
+    Name:         io-bound
+  Update Policy:
+    Update Mode:  Recreate
+Status:
+  Conditions:
+    Last Transition Time:  2026-12-08T01:31:26Z
+    Status:                True
+    Type:                  RecommendationProvided
+  Observed Generation:     1
+  Recommendation:
+    Container Recommendations:
+      Container Name:  io-bound
+      Lower Bound:
+        Cpu:     100m
+        Memory:  250Mi
+      Target:
+        Cpu:     100m
+        Memory:  250Mi
+      Uncapped Target:
+        Cpu:     25m
+        Memory:  250Mi
+      Upper Bound:
+        Cpu:     209m
+        Memory:  318453299
+Events:
+  Type    Reason      Age    From         Message
+  ----    ------      ----   ----         -------
+  Normal  EvictedPod  4m35s  vpa-updater  VPA Updater evicted Pod io-bound-656b9dfb7c-7pnhm to apply resource recommendation.
+NAME                           READY   STATUS    RESTARTS   AGE     IP             NODE       NOMINATED NODE   READINESS GATES
+cpu-bound-7b664549c9-qvz2q     1/1     Running   0          4h56m   10.244.0.139   minikube   <none>           <none>
+io-bound-656b9dfb7c-rqkjx      1/1     Running   0          4m35s   10.244.0.160   minikube   <none>           <none>
+memory-bound-5bb6b5dcf-8j8np   1/1     Running   0          125m    10.244.0.155   minikube   <none>           <none>

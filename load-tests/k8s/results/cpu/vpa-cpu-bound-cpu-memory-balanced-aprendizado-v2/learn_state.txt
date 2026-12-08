@@ -1,0 +1,60 @@
+Name:         cpu-bound-balanced
+Namespace:    default
+Labels:       <none>
+Annotations:  <none>
+API Version:  autoscaling.k8s.io/v1
+Kind:         VerticalPodAutoscaler
+Metadata:
+  Creation Timestamp:  2026-12-07T20:05:23Z
+  Generation:          1
+  Resource Version:    951590
+  UID:                 e75b81e0-7cb2-4bbe-a81f-57183e410f87
+Spec:
+  Resource Policy:
+    Container Policies:
+      Container Name:  cpu-bound
+      Controlled Resources:
+        cpu
+        memory
+      Controlled Values:  RequestsOnly
+      Max Allowed:
+        Cpu:     1
+        Memory:  256Mi
+      Min Allowed:
+        Cpu:     100m
+        Memory:  64Mi
+  Target Ref:
+    API Version:  apps/v1
+    Kind:         Deployment
+    Name:         cpu-bound
+  Update Policy:
+    Update Mode:  Recreate
+Status:
+  Conditions:
+    Last Transition Time:  2026-12-07T20:05:26Z
+    Status:                True
+    Type:                  RecommendationProvided
+  Observed Generation:     1
+  Recommendation:
+    Container Recommendations:
+      Container Name:  cpu-bound
+      Lower Bound:
+        Cpu:     100m
+        Memory:  250Mi
+      Target:
+        Cpu:     203m
+        Memory:  250Mi
+      Uncapped Target:
+        Cpu:     203m
+        Memory:  250Mi
+      Upper Bound:
+        Cpu:     764m
+        Memory:  250Mi
+Events:
+  Type    Reason      Age    From         Message
+  ----    ------      ----   ----         -------
+  Normal  EvictedPod  6m43s  vpa-updater  VPA Updater evicted Pod cpu-bound-8574748548-4nt2b to apply resource recommendation.
+NAME                           READY   STATUS    RESTARTS   AGE     IP             NODE       NOMINATED NODE   READINESS GATES
+cpu-bound-8574748548-s6djj     1/1     Running   0          6m43s   10.244.0.134   minikube   <none>           <none>
+io-bound-658df4d789-lnpms      1/1     Running   0          164m    10.244.0.119   minikube   <none>           <none>
+memory-bound-bbf9bb467-l27w4   1/1     Running   0          5h38m   10.244.0.95    minikube   <none>           <none>

@@ -1,0 +1,60 @@
+Name:         memory-bound-balanced
+Namespace:    default
+Labels:       <none>
+Annotations:  <none>
+API Version:  autoscaling.k8s.io/v1
+Kind:         VerticalPodAutoscaler
+Metadata:
+  Creation Timestamp:  2026-12-07T22:59:20Z
+  Generation:          1
+  Resource Version:    962924
+  UID:                 cccc1252-c1ad-44c5-aca5-c097ad348298
+Spec:
+  Resource Policy:
+    Container Policies:
+      Container Name:  memory-bound
+      Controlled Resources:
+        cpu
+        memory
+      Controlled Values:  RequestsOnly
+      Max Allowed:
+        Cpu:     1
+        Memory:  1Gi
+      Min Allowed:
+        Cpu:     100m
+        Memory:  128Mi
+  Target Ref:
+    API Version:  apps/v1
+    Kind:         Deployment
+    Name:         memory-bound
+  Update Policy:
+    Update Mode:  Recreate
+Status:
+  Conditions:
+    Last Transition Time:  2026-12-07T22:59:26Z
+    Status:                True
+    Type:                  RecommendationProvided
+  Observed Generation:     1
+  Recommendation:
+    Container Recommendations:
+      Container Name:  memory-bound
+      Lower Bound:
+        Cpu:     100m
+        Memory:  250Mi
+      Target:
+        Cpu:     100m
+        Memory:  380258472
+      Uncapped Target:
+        Cpu:     25m
+        Memory:  380258472
+      Upper Bound:
+        Cpu:     100m
+        Memory:  491307611
+Events:
+  Type    Reason      Age    From         Message
+  ----    ------      ----   ----         -------
+  Normal  EvictedPod  4m29s  vpa-updater  VPA Updater evicted Pod memory-bound-5c95b47d85-9xx48 to apply resource recommendation.
+NAME                            READY   STATUS    RESTARTS   AGE     IP             NODE       NOMINATED NODE   READINESS GATES
+cpu-bound-7b664549c9-qvz2q      1/1     Running   0          144m    10.244.0.139   minikube   <none>           <none>
+io-bound-658df4d789-lnpms       1/1     Running   0          5h36m   10.244.0.119   minikube   <none>           <none>
+memory-bound-5c95b47d85-7zmj2   1/1     Running   0          4m29s   10.244.0.151   minikube   <none>           <none>
