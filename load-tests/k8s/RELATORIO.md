@@ -1,236 +1,342 @@
 # Texto para o relatório (Atividade 5.2)
 
-## Complemento da seção "Instalação e Configuração"
+## Instalação e Configuração (complemento)
 
-- **Metrics Server:** `--metric-resolution` reduzido de 60s para 15s, para o HPA reagir mais rápido.
+- **Metrics Server:** `--metric-resolution` reduzido de 60 s para 15 s, para o HPA reagir mais rápido.
 - **VPA 1.8.1:** `vpa-updater` com `--min-replicas=1`. Sem isso, Deployments com 1 réplica não são recriados.
-- **VPA, `controlledValues`:** as políticas principais usam `RequestsOnly` (só o *request* muda, o *limit* fica igual).
-  No cenário sub-provisionado do cpu-bound usamos `RequestsAndLimits` (o *limit* acompanha o *request*).
+
+## Configuração das políticas
+
+### 1. Provisionamento horizontal (HPA)
+
+| Aplicação | Política | Métrica e alvo | O que muda dentro do par |
+|---|---|---|---|
+| cpu-bound | `cpu-bound-cpu-50` | CPU 50% | o alvo |
+| cpu-bound | `cpu-bound-cpu-90` | CPU 90% | o alvo |
+| io-bound | `io-bound-cpu-60` | CPU 60% | a métrica |
+| io-bound | `io-bound-memory-70` | memória 70% | a métrica |
+| memory-bound | `memory-bound-60` | memória 60% | o alvo |
+| memory-bound | `memory-bound-80` | memória 80% | o alvo |
+
+Todas: 1 a 4 réplicas (a 5ª não cabe na VM); subida sem janela de estabilização, o maior entre +100% e +2 pods a cada
+30 s; descida com janela de 60 s, até 50% a cada 60 s.
+
+### 2. Provisionamento vertical (VPA)
+
+| Aplicação | Política | Recurso controlado | `minAllowed` | `maxAllowed` |
+|---|---|---|---|---|
+| cpu-bound | `cpu-bound-max-cpu-250m` | CPU | 100m | 250m |
+| cpu-bound | `cpu-bound-max-cpu-1` | CPU | 100m | 1 |
+| io-bound | `io-bound-max-cpu-200m` | CPU | 100m | 200m |
+| io-bound | `io-bound-max-cpu-1` | CPU | 100m | 1 |
+| memory-bound | `memory-bound-max-mem-160mi` | memória | 128 Mi | 160 Mi |
+| memory-bound | `memory-bound-max-mem-1gi` | memória | 128 Mi | 1 Gi |
+
+Todas: modo `Recreate` e `controlledValues: RequestsAndLimits` (o *limit* acompanha o *request*, na proporção inicial de
+2 para 1). `maxAllowed` limita o *request*; o *limit* pode chegar ao dobro. Cada par muda só o teto.
 
 ## Testes de Carga e Análise de Resultados
 
 ### Metodologia
 
-- Cluster Minikube (Kubernetes 1.37) em uma VM `general.large` (4 vCPU, 8 GB).
-- Gerador de carga próprio (`loadgen.py`), com taxa fixa de requisições por estágio, rodando na própria VM com
-  prioridade reduzida (`nice`). Até 64 requisições simultâneas e *timeout* de 60 s.
-- A latência é contada a partir do instante em que a requisição deveria sair, então inclui a espera em fila. Os
-  percentis consideram só as requisições bem-sucedidas.
-- Um mecanismo por vez. Entre execuções: HPA/VPA removidos, 1 réplica, aplicação reiniciada.
-- Métricas: latência (p50, p95, p99), vazão (respostas com sucesso concluídas por segundo), erros, respostas 404,
-  CPU, memória e réplicas. O cluster foi amostrado a cada ~6 s.
-- VPA: antes de medir, carga com a política ativa (aprendizado, 5 min); depois a aplicação é reiniciada já com a
-  recomendação.
-- Os percentis cobrem o estágio inteiro, **incluindo o tempo em que os pods estavam sendo criados**. Em sobrecarga, a
-  latência é quase toda espera em fila no gerador e cresce com a duração do estágio; compare principalmente a vazão.
-- **Cada configuração nova foi executada uma vez.** Diferenças pequenas são tratadas como ruído.
-
-Há duas rodadas, que **não são comparadas entre si**:
-
-- **Rodada nova** (uma conexão TCP por requisição): HPA, seus baselines e o cenário VPA sub-provisionado.
-- **Rodada anterior** (conexões persistentes): VPA com `RequestsOnly` e seus baselines. Há uma só réplica nesses
-  testes, então o balanceamento entre pods não os afeta.
+- Cluster Minikube (Kubernetes 1.37) em uma VM com 4 vCPU e 8 GB.
+- Gerador de carga próprio (`loadgen.py`), rodando na própria VM, com taxa fixa de requisições por estágio e uma
+  conexão TCP por requisição (para o Service distribuir entre as réplicas). cpu-bound: até 16 requisições simultâneas;
+  io-bound e memory-bound: até 64.
+- Requisição que esperou mais de 30 s na fila do gerador não é enviada e conta como erro. A latência inclui essa espera,
+  e os percentis consideram só as respostas com sucesso. **Em sobrecarga, a latência fica limitada por essas regras:
+  compare principalmente a vazão e os erros.**
+- Três estágios: carga baixa (120 s), pico (360 s) e descida (180 s). O pico é relatado em duas janelas:
+  **transição** (primeiros 120 s, enquanto o HPA cria pods) e **regime estável** (últimos 180 s). Os 60 s entre as duas
+  não entram nas colunas "transição" e "estável"; as contagens de OOM são do pico inteiro.
+- Métricas: latência (p50, p95, p99), vazão (respostas com sucesso por segundo), erros, respostas 404, CPU, memória,
+  réplicas, *throttling* de CPU (% de períodos em que o container foi contido pelo *limit*) e reinícios por falta de
+  memória (OOM). CPU e memória vêm do Metrics Server (`kubectl top`); réplicas e reinícios, da API do Kubernetes;
+  *throttling*, do cgroup. CPU, memória e réplicas são médias da janela, somando os pods.
+- Antes de cada execução: HPA/VPA removidos, 1 réplica, aplicação reiniciada. A sonda de prontidão foi relaxada, para o
+  pod saturado não sair do Service.
+- VPA: histórico apagado antes de cada execução, 10 min de aprendizado na taxa de pico, depois a medição.
+- **Cada configuração foi executada uma vez.** Diferenças pequenas são tratadas como ruído.
 
 ### Cenários
 
-| Aplicação | Requisição | Estágios (req/s : segundos) |
-|---|---|---|
-| cpu-bound | fatoração (~0,3 s de CPU) | 1:90, 3:150, 6:150, 0,2:240 |
-| cpu-bound sub-provisionado | idem, começando com *request* 100m e *limit* 200m | 0,5:90, 1,5:150, 3:150, 0,2:240 |
-| io-bound | envio e leitura de arquivos de 128 KB (50/50) | 10:90, 40:150, 80:150, 1:240 |
-| memory-bound | 30% escrita de 64 KB, 70% leitura | 20:90, 50:150, 90:150, 5:240 |
+Antes dos testes, medimos a capacidade de **uma** réplica, para garantir que o pico passasse dela:
 
-Recursos iniciais (*request* / *limit*): cpu-bound 500m e 128 Mi / 1 CPU e 256 Mi; io-bound 250m e 128 Mi / 1 CPU e
-512 Mi; memory-bound 250m e 256 Mi / 1 CPU e 1 Gi.
+| Aplicação | Recursos | Aguenta | Satura | Gargalo |
+|---|---|---|---|---|
+| cpu-bound | *limit* 1 CPU | 3 req/s | 3,5 req/s | CPU |
+| cpu-bound | *limit* 200m | 0,3 req/s | 0,6 req/s | CPU |
+| io-bound | *limit* 1 CPU | 120 req/s | 160 req/s | CPU (não disco) |
+| io-bound | *limit* 300m | 20 req/s | 40 req/s | CPU |
+| memory-bound | *limit* 256 Mi, 6000 chaves | 50 req/s | 100 req/s | memória (OOM) |
 
-| Política HPA (1 a 5 réplicas) | Métrica e alvo | Subida | Descida |
+A calibração é uma estimativa com degraus curtos. Nos testes os valores variaram: em sobrecarga o cpu-bound concluiu
+só ~2,3 req/s, e o baseline do io-bound ainda concluiu ~175 req/s (com fila de segundos).
+
+| Cenário | Requisição | Recursos iniciais (*request* / *limit*) | Carga (req/s) |
 |---|---|---|---|
-| cpu-bound 60% | CPU 60% | rápida: o maior entre 100% e 2 pods a cada 30 s | janela de 60 s, 50% a cada 60 s |
-| cpu-bound 80% | CPU 80% | lenta: o menor entre 1 pod e 25% a cada 60 s | janela de 300 s, devagar |
-| io-bound CPU | CPU 60% | rápida | janela de 60 s |
-| io-bound memória | memória 70% | rápida | janela de 60 s |
-| memory-bound 60% | memória 60% | rápida | janela de 60 s |
-| memory-bound 80% | memória 80% | lenta | janela de 300 s |
+| cpu-bound HPA | fatoração (~0,3 s de CPU) | CPU 500m / 1 | 1,5 → 5 → 0,5 |
+| cpu-bound VPA | idem | CPU 100m / 200m | 0,3 → 2,5 → 0,2 |
+| io-bound HPA | envio e leitura de arquivos de 128 KB | CPU 250m / 1 | 60 → 180 → 10 |
+| io-bound VPA | idem | CPU 150m / 300m | 10 → 70 → 5 |
+| memory-bound HPA e VPA | 30% escrita, 70% leitura; 4000 chaves de 64 KB | memória 128 / 256 Mi | 20 → 100 → 10 |
 
-Nos pares 60%/80% (cpu-bound e memory-bound) mudam **o alvo e a velocidade de escala**. Os testes não separam o efeito
-de cada um.
-
-| Política VPA (modo `Recreate`) | CPU mín. a máx. | Memória mín. a máx. |
-|---|---|---|
-| cpu-bound CPU priority | 250m a 2 | 64 a 256 Mi |
-| cpu-bound balanced | 100m a 1 | 64 a 256 Mi |
-| io-bound balanced | 100m a 1 | 64 a 512 Mi |
-| io-bound memory priority | 100m a 500m | 128 Mi a 1 Gi |
-| memory-bound balanced | 100m a 1 | 128 Mi a 1 Gi |
-| memory-bound memory priority | 100m a 500m | 256 Mi a 2 Gi |
-
-As políticas VPA diferem apenas nesses limites.
-
-Nas tabelas abaixo, CPU e memória são o máximo no estágio de pico, somando as réplicas; "Réplicas" é o máximo de réplicas prontas no estágio (no io-bound por memória e no memory-bound 60%, a 3ª só ficou pronta nos últimos segundos do pico).
+No VPA as aplicações começam **sub-provisionadas**, para haver o que corrigir. Cada cenário tem o seu próprio
+*baseline* (sem autoscaler). O memory-bound usa o mesmo cenário e o mesmo *baseline* no HPA e no VPA.
 
 ### cpu-bound
 
-**HPA, estágio de 6 req/s (rodada nova)**
+**HPA, pico de 5 req/s**
 
-| Configuração | Vazão | p50 | p95 | p99 | Erros | Réplicas | CPU | Memória |
+| Configuração | Vazão (estável) | p95 transição | p95 estável | Erros (estável) | Réplicas | CPU | Memória | Throttling |
 |---|---|---|---|---|---|---|---|---|
-| Baseline | 1,94 | 105 s | 184 s | 204 s | 218 de 900 | 1 | 995m | 40 Mi |
-| HPA CPU 60% | 5,99 | 424 ms | 2,1 s | 4,1 s | 0 | 4 | 2210m | 148 Mi |
-| HPA CPU 80% | 5,98 | 512 ms | 6,7 s | 10,8 s | 0 | 4 | 2102m | 149 Mi |
+| Baseline | 2,26 | 38,4 s | 39,0 s | 495 | 1 | 984m | 38 Mi | 54% |
+| HPA CPU 50% | 5,01 | 4,5 s | 916 ms | 0 | 4 | 1467m | 148 Mi | 1% |
+| HPA CPU 90% | 4,99 | 21,0 s | 1,04 s | 0 | 4 | 1450m | 148 Mi | 1% |
 
-- Até 3 req/s uma réplica basta (p95 de ~340 ms no baseline). A 6 req/s o baseline forma fila, e a latência passa a
-  medir o tempo de espera. O pod único também falhou várias vezes no teste de prontidão (*readiness*).
-- Os dois HPA acompanharam a carga sem erros. O de 60% teve p95 menor: chegou a 3 réplicas ainda no estágio de
-  3 req/s, enquanto o de 80% tinha 2 e só chegou a 4 no meio do pico.
-- O HPA 60% pediu uma 5ª réplica, que ficou *Pending* por falta de CPU no nó.
+- Uma réplica não passa de ~2,3 req/s neste teste; os dois HPA atenderam toda a carga, sem erros.
+- **A diferença entre 50% e 90% está na transição.** O de 50% já tinha 2 réplicas na carga baixa e chegou a 4 cerca de
+  45 s depois do início do pico; o de 90% levou cerca de 90 s. No regime estável os dois ficaram parecidos.
 
-**VPA sub-provisionado, estágio de 3 req/s (rodada nova)**
+![Figura 1. cpu-bound, HPA: transição e regime estável do pico.](results/cpu/hpa/comparativo.png)
 
-| Configuração | Vazão | p50 | p95 | p99 | Erros | Réplicas | CPU | Memória |
-|---|---|---|---|---|---|---|---|---|
-| Baseline sub | 0 | sem sucesso | sem sucesso | sem sucesso | 451 de 451 | 1 | 201m | 39 Mi |
-| VPA CPU priority sub | 3,00 | 267 ms | 327 ms | 346 ms | 0 | 1 | 827m | 37 Mi |
-| VPA balanced sub | 3,00 | 270 ms | 334 ms | 392 ms | 0 | 1 | 837m | 37 Mi |
+![Figura 2. cpu-bound, HPA 90% no tempo: a latência cai quando as 4 réplicas ficam prontas.](results/cpu/hpa/hpa-cpu-bound-cpu-90/grafico.png)
 
-- Com *limit* de 200m o baseline entrou em colapso: já a 0,5 req/s teve p95 de 55 s e 17 erros em 45, e no teste
-  inteiro só 28 de 768 requisições tiveram sucesso.
-- Os dois VPA levaram o pod para *request* 671m e *limit* 1342m, e todos os estágios ficaram sem erros, com p95 de
-  ~330 a 360 ms. **Aqui o VPA resolveu o problema**, porque pôde aumentar o *limit*. Não houve diferença entre as duas
-  políticas.
-- Neste cenário o aprendizado foi de 10 min a 2 req/s, com o histórico do VPA apagado antes. O teste de prontidão foi
-  relaxado para o pod saturado não sair do Service.
-- A carga máxima foi 3 req/s, então esses números não se comparam aos do HPA a 6 req/s.
+**VPA, pico de 2,5 req/s**
 
-**VPA só *requests*, estágio de 6 req/s (rodada anterior)**
+| Configuração | CPU *request* / *limit* | Vazão (estável) | p95 estável | Erros (estável) | CPU usada | Memória | Throttling |
+|---|---|---|---|---|---|---|---|
+| Baseline | 100m / 200m | 0,36 | 83,6 s | 385 | 200m | 38 Mi | 99,8% |
+| VPA máx. 250m | 250m / 500m | 1,07 | 48,0 s | 262 | 500m | 38 Mi | 100% |
+| VPA máx. 1 | 864m / 1728m | 2,50 | 335 ms | 0 | 689m | 37 Mi | 0% |
 
-| Configuração | Vazão | p50 | p95 | Erros | CPU | Memória |
-|---|---|---|---|---|---|---|
-| Baseline (2 execuções) | 1,72 / 1,86 | 176 / 162 s | 321 / 301 s | 0 | 1000m | 40 Mi |
-| VPA CPU priority | 1,85 | 165 s | 298 s | 0 | 998m | 40 Mi |
-| VPA balanced | 1,88 | 160 s | 296 s | 0 | 998m | 40 Mi |
+- Com teto de 250m o VPA parou no teto: melhorou, mas o pod continuou contido o tempo todo.
+- Com teto de 1 CPU o VPA deu ao pod o que ele precisava, e o gargalo desapareceu.
 
-Sem ganho: continua uma réplica com *limit* de 1 CPU. As diferenças são ruído.
+![Figura 3. cpu-bound, VPA: só o teto de 1 CPU resolve o gargalo.](results/cpu/vpa/comparativo.png)
 
 ### io-bound
 
-**HPA, estágio de 80 req/s (rodada nova)**
+**HPA, pico de 180 req/s**
 
-| Configuração | Vazão | p50 | p95 | p99 | Erros | Réplicas | CPU | Memória |
+| Configuração | Vazão (estável) | p95 transição | p95 estável | Erros (estável) | Réplicas | CPU | Memória | Throttling |
 |---|---|---|---|---|---|---|---|---|
-| Baseline | 79,88 | 25 ms | 437 ms | 758 ms | 0 | 1 | 862m | 180 Mi |
-| HPA CPU 60% | 80,01 | 16 ms | 52 ms | 274 ms | 0 | 5 | 1105m | 274 Mi |
-| HPA memória 70% | 79,96 | 16 ms | 96 ms | 342 ms | 0 | 3 | 1271m | 242 Mi |
+| Baseline | 175,6 | 4,3 s | 9,0 s | 0 | 1 | 967m | 70 Mi | 74% |
+| HPA CPU 60% | 180,0 | 144 ms | 131 ms | 0 | 4 | 1184m | 196 Mi | 0% |
+| HPA memória 70% | 173,3 | 3,0 s | 12,3 s | 0 | 1 | 953m | 70 Mi | 59% |
 
-- Até 40 req/s todas ficaram com p95 entre 12 e 21 ms: uma réplica basta.
-- A 80 req/s os dois HPA tiveram p95 bem menor que o baseline. É um indício de ganho, com uma execução cada. A
-  diferença entre os dois HPA (52 e 96 ms) é pequena demais para escolher um.
-- O HPA por CPU escalou antes (já a 40 req/s); o por memória só no pico.
-- A vazão é igual nos três: uma réplica ainda atende 80 req/s.
+- O gargalo desta aplicação é **CPU**, apesar de ser de E/S. A vazão quase acompanha a carga, mas a fila cresce e o p95
+  chega a segundos.
+- O HPA por CPU já tinha 4 réplicas **antes** do pico (a carga de 60 req/s bastou), por isso quase não há transição.
+- **O HPA por memória nunca escalou:** a memória ficou em ~70 Mi, abaixo de 70% do *request* de 128 Mi. Escalar pela
+  métrica errada equivale a não ter HPA. A diferença entre ele e o baseline é variação entre execuções.
 
-**VPA só *requests*, estágio de 80 req/s (rodada anterior)**
+![Figura 4. io-bound, HPA: por CPU escala, por memória não.](results/io/hpa/comparativo.png)
 
-| Configuração | Vazão | p50 | p95 | p99 | Erros | CPU | Memória |
+**VPA, pico de 70 req/s**
+
+| Configuração | CPU *request* / *limit* | Vazão (estável) | p95 estável | Erros (estável) | CPU usada | Memória | Throttling |
 |---|---|---|---|---|---|---|---|
-| Baseline (2 execuções) | 79,97 / 79,92 | 19 / 15 ms | 698 / 290 ms | 1117 / 618 ms | 0 | 852 / 830m | 193 / 180 Mi |
-| VPA balanced | 79,95 | 20 ms | 552 ms | 829 ms | 0 | 813m | 181 Mi |
-| VPA memory priority | 79,43 | 18 ms | 324 ms | 678 ms | 0 | 829m | 181 Mi |
+| Baseline | 150m / 300m | 36,3 | 32,2 s | 6060 | 299m | 59 Mi | 93% |
+| VPA máx. 200m | 200m / 400m | 49,8 | 31,6 s | 3751 | 396m | 61 Mi | 98% |
+| VPA máx. 1 | 813m / 1626m | 70,0 | 20 ms | 0 | 519m | 57 Mi | 0% |
 
-Sem mudança de desempenho: os dois VPA caem dentro da variação do próprio baseline (290 a 698 ms).
+Mesmo padrão do cpu-bound: o teto baixo alivia, o teto suficiente resolve.
+
+![Figura 5. io-bound, VPA.](results/io/vpa/comparativo.png)
 
 ### memory-bound
 
-**HPA, estágio de 90 req/s (rodada nova)**
+**HPA, pico de 100 req/s**
 
-| Configuração | Vazão | p50 | p95 | p99 | Erros | 404 | Réplicas | CPU | Memória |
-|---|---|---|---|---|---|---|---|---|---|
-| Baseline | 89,98 | 3 ms | 5 ms | 7 ms | 0 | 0 | 1 | 177m | 297 Mi |
-| HPA memória 60% | 69,19 | 3 ms | 5 ms | 7 ms | 0 | 3120 de 13501 | 3 | 166m | 354 Mi |
-| HPA memória 80% | 76,77 | 3 ms | 5 ms | 7 ms | 0 | 1985 de 13501 | 2 | 199m | 342 Mi |
+| Configuração | Vazão (transição / estável) | 404 (transição / estável) | Erros (transição / estável) | OOM no pico | Réplicas (estável) | CPU (estável) | Memória (estável) | p95 estável |
+|---|---|---|---|---|---|---|---|---|
+| Baseline | 94,3 / 66,4 | 441 / 5857 | 233 / 196 | 2 | 1 | 160m | 144 Mi | 6 ms |
+| HPA memória 60% | 78,9 / 61,0 | 2528 / 6980 | 0 / 40 | 1 | 4 | 166m | 500 Mi | 5 ms |
+| HPA memória 80% | 85,9 / 54,1 | 1683 / 8259 | 0 / 0 | 1 | 3,7 | 161m | 318 Mi | 5 ms |
 
-- **O HPA piorou esta aplicação.** Cada réplica guarda seus próprios dados em memória: uma leitura que cai em um pod
-  que não recebeu a escrita responde 404. Para o cliente, é perda de dados.
-- No teste inteiro, 21% das leituras falharam com 404 no alvo de 60% e 13% no de 80%. A queda de vazão corresponde a
-  esses 404.
-- Não houve ganho de latência. A aplicação **não saturou**: com uma réplica usou menos de 20% do *limit* de CPU e
-  cerca de 300 Mi de 1 Gi.
+- Cada réplica guarda os **seus próprios** dados. Uma leitura que cai em um pod que não recebeu a escrita responde 404.
+- O HPA reduziu os erros de conexão e os OOM (de 2 para 1; o de 80% ainda teve 48 erros entre as duas janelas), mas
+  **aumentou os 404**: a vazão com sucesso ficou abaixo da do
+  baseline nas duas janelas.
+- p95 de 5 a 6 ms em todos: o problema aqui não é latência, é perda de dados.
+- A diferença entre 60% e 80% não permite escolher um: o de 60% escalou antes e teve mais 404 na transição; no regime
+  estável a ordem se inverteu. Os dois tiveram um OOM. Uma execução cada.
 
-**VPA só *requests*, estágio de 90 req/s (rodada anterior)**
+![Figura 6. memory-bound, HPA.](results/memory/hpa/comparativo.png)
 
-| Configuração | Vazão | p50 | p95 | Erros | 404 | CPU | Memória |
-|---|---|---|---|---|---|---|---|
-| Baseline (2 execuções) | 89,98 / 89,97 | 2 ms | 4 / 3 ms | 0 | 0 | 128 / 123m | 292 / 278 Mi |
-| VPA balanced | 89,98 | 2 ms | 4 ms | 0 | 0 | 124m | 282 Mi |
-| VPA memory priority | 89,97 | 2 ms | 4 ms | 0 | 0 | 127m | 293 Mi |
+**VPA, pico de 100 req/s**
 
-Mesmo desempenho. O efeito do VPA foi só na reserva de recursos.
+| Configuração | Memória *request* / *limit* | Vazão (transição / estável) | 404 (estável) | Erros (estável) | OOM no pico | CPU (estável) | Memória usada (estável) | p95 estável |
+|---|---|---|---|---|---|---|---|---|
+| Baseline | 128 / 256 Mi | 94,3 / 66,4 | 5857 | 196 | 2 | 160m | 144 Mi | 6 ms |
+| VPA máx. 160Mi | 160 / 320 Mi | 100,0 / 67,7 | 5608 | 203 | 2 | 163m | 163 Mi | 6 ms |
+| VPA máx. 1Gi | ~454 / 909 Mi | 100,0 / 100,0 | 0 | 0 | 0 | 175m | 396 Mi | 5 ms |
 
-### O que o VPA recomendou e quanto custou aplicar
+- Com 256 Mi ou 320 Mi o container estoura o *limit* e é morto (OOM). Ao voltar, está vazio: daí os 404.
+- O teto de 160 Mi só adiou o primeiro OOM em ~40 s e teve os mesmos 2 do baseline. O teto de 1 Gi eliminou o
+  problema.
 
-| Política | CPU (*request*) | Memória (*request*) | Falhas no aprendizado |
-|---|---|---|---|
-| cpu CPU priority | 500m → 250m (é o `minAllowed`) | 128 → 250 Mi | 122 de 901 |
-| cpu balanced | 500m → 203m | 128 → 250 Mi | 14 de 901 |
-| cpu CPU priority sub | 100m → 671m (*limit* 1342m) | 128 → 250 Mi | 400 de 1200 |
-| cpu balanced sub | 100m → 671m (*limit* 1342m) | 128 → 250 Mi | 451 de 1200 |
-| io balanced | 250m → 100m (é o `minAllowed`) | 128 → 250 Mi | 69 de 9001 |
-| io memory priority | 250m → 100m (é o `minAllowed`) | 128 → 250 Mi | 49 de 9001 |
-| memory balanced | 250m → 100m (é o `minAllowed`) | 256 → ~363 Mi | 60 de 15001, mais 1845 respostas 404 |
-| memory priority | 250m → 100m (é o `minAllowed`) | 256 → ~363 Mi | 71 de 15001, mais 2120 respostas 404 |
+![Figura 7. memory-bound, VPA.](results/memory/vpa/comparativo.png)
 
-Nos testes com `RequestsOnly` o histórico do VPA (*checkpoints*) **não foi apagado** entre execuções. As recomendações
-misturam o aprendizado de 5 min com amostras de testes anteriores (no io-bound e no memory-bound o valor final já
-aparecia segundos após criar o VPA). Só no cenário sub-provisionado o histórico foi zerado.
+![Figura 8. memory-bound sem autoscaler: reinícios por falta de memória (OOM).](results/memory/vpa/baseline/grafico.png)
 
-- **Várias recomendações são apenas pisos.** Os 100m e 250m marcados são o mínimo da própria política (sem ele, o VPA
-  indicaria 25m a 35m). Os 250 Mi são o piso padrão do VPA, bem acima dos ~40 Mi usados pelo cpu-bound.
-- **Outras não convergiram:** no cpu-bound o limite superior da recomendação continuava muito acima do alvo (764m contra 203m; no sub-provisionado, o limite superior batia no `maxAllowed`, 2 e 1 CPU, contra um alvo de 671m). Com pouco histórico, ou com histórico herdado de outros testes, a recomendação não é confiável.
-- **Modo `Recreate` derruba o único pod** para aplicar a recomendação. Durante o aprendizado isso gerou requisições
-  com falha; no cpu-bound, parte delas vem também da própria saturação. No memory-bound, o pod novo começa vazio, e as
-  leituras de chaves antigas passaram a responder 404.
+### Quanto custa aplicar o VPA
 
-### Comparação HPA x VPA e conclusões
+No modo `Recreate` o VPA derruba o único pod para aplicar a recomendação. Contagem durante os 10 min de aprendizado
+(as falhas incluem a saturação do pod ainda sub-provisionado, não só a troca; no teto de 160Mi houve ainda 3 reinícios
+por OOM, responsáveis por boa parte dos 404):
 
-- **HPA** aumenta a capacidade com mais réplicas. Foi decisivo no cpu-bound e mostrou indício de ganho no io-bound.
-- **HPA exige aplicação sem estado local** (ou estado compartilhado). No memory-bound ele causou 404 sem melhorar nada.
-- **VPA** ajusta o tamanho do pod. Com `RequestsOnly` ele só muda a reserva e não resolve saturação. Podendo aumentar
-  o *limit*, recuperou o cpu-bound sub-provisionado.
-- **VPA tem custo:** recria o pod e, com uma réplica, há falhas durante a troca.
-- No cpu-bound, a política de 60% com escala rápida teve p95 menor no pico (2,1 s contra 6,7 s, uma execução cada). A
-  diferença se concentra no início do pico, enquanto o de 80% ainda escalava; depois os dois ficaram próximos.
-- Não é recomendado usar HPA e VPA sobre o mesmo recurso, pois um interfere no outro (não testado aqui).
+| Política | Requisições | Erros | 404 | Pods removidos pelo VPA |
+|---|---|---|---|---|
+| cpu máx. 250m | 1500 | 1012 | 0 | 2 |
+| cpu máx. 1 | 1500 | 912 | 0 | 2 |
+| io máx. 200m | 42000 | 14620 | 0 | 1 |
+| io máx. 1 | 42000 | 11218 | 0 | 1 |
+| memory máx. 160Mi | 60001 | 521 | 15328 | 1 |
+| memory máx. 1Gi | 60001 | 243 | 10852 | 2 |
+
+### Comparação HPA x VPA
+
+| | HPA | VPA |
+|---|---|---|
+| Como aumenta a capacidade | mais pods | pod maior |
+| Reação ao pico | 45 a 90 s para chegar a 4 réplicas no cpu-bound | recomendação aprendida antes; trocar o pod interrompe o serviço com 1 réplica |
+| cpu-bound e io-bound | resolveu o gargalo (com a métrica certa) | resolveu o gargalo (com teto suficiente) |
+| memory-bound | trocou reinícios por 404 | resolveu (teto de 1 Gi) |
+| Limite | réplicas que cabem no nó; exige aplicação sem estado local | tamanho máximo de um pod |
+
+As cargas de HPA e VPA são diferentes no cpu-bound e no io-bound, então **os números de um não se comparam direto com os
+do outro** nessas duas aplicações. No memory-bound o cenário é o mesmo.
+
+### Conclusões
+
+1. Autoscaling só ajuda quando age sobre o recurso que está saturado: o HPA por memória no io-bound não fez nada.
+2. No cpu-bound, o alvo menor escalou mais cedo e reduziu a latência da transição, ao custo de manter mais réplicas em
+   carga baixa.
+3. No VPA, o `maxAllowed` é decisivo: um teto abaixo da necessidade mantém o gargalo.
+4. Aplicação com estado em memória não deve ser escalada horizontalmente sem compartilhar o estado.
+5. Com uma réplica, o VPA em modo `Recreate` interrompe o serviço ao aplicar a recomendação.
 
 | Aplicação | Recomendação |
 |---|---|
-| cpu-bound | HPA por CPU a 60% com escala rápida. Antes de ativá-lo, o VPA pode dimensionar *requests* e *limits* (não manter os dois ativos sobre CPU) |
-| io-bound | 1 réplica basta até 40 req/s; perto de 80 req/s, considerar HPA (CPU ou memória; os testes não permitem escolher) |
-| memory-bound | sem HPA; VPA ou ajuste manual dos *requests*, sabendo que recriar o pod apaga os dados |
+| cpu-bound | HPA por CPU com alvo baixo (50%) |
+| io-bound | HPA por CPU (60%) |
+| memory-bound | VPA com teto folgado (ou ajuste manual); sem HPA enquanto os dados forem locais |
+
+Não testamos HPA e VPA ao mesmo tempo.
 
 ### Limitações
 
-- Uma execução por configuração (os baselines da rodada anterior têm duas).
-- Uma primeira rodada de HPA foi descartada: as conexões persistentes do gerador prendiam o tráfego em um só pod.
-- Gerador de carga e aplicações dividem as 4 vCPUs da VM (*load* chegou a 7). O CPU *steal* medido ficou entre 0 e 1%.
-- A leitura no io-bound procura o arquivo varrendo o diretório (`glob` em `apps/io-bound/app/file_service.py`), então
-  fica mais lenta à medida que os arquivos se acumulam. A latência mistura esse efeito com o da carga.
-- O memory-bound não saturou com a carga usada.
-- Nos testes com `RequestsOnly`, o histórico do VPA não foi apagado entre execuções.
-- Estágios curtos (150 s) deixam pouco tempo para o HPA reagir e para o VPA aprender.
+- Uma execução por configuração.
+- Gerador de carga e aplicações dividem as 4 vCPUs da VM (*load* chegou a 8). O CPU *steal* ficou entre 0 e 1%.
+- No io-bound a leitura varre o diretório de arquivos; limitamos o volume aos 2000 mais novos.
+- A calibração do memory-bound usou 6000 chaves; os testes, 4000.
+- Pico de 6 min e aprendizado de 10 min são curtos para o VPA, que normalmente usa dias de histórico.
 
-### Gráficos para inserir
+### Anexo: todos os níveis de carga
 
-Cada `grafico.png` mostra réplicas, CPU, memória e p95 ao longo do tempo. Caminhos relativos a `load-tests/k8s/`.
+Latência em ms. Na descida, a vazão pode passar da ofertada (a fila do pico ainda está sendo atendida), e o HPA reduz
+as réplicas.
 
-- cpu-bound HPA: `results/cpu/baseline-v3/grafico.png`, `results/cpu/hpa-cpu-bound-60-v3/grafico.png`,
-  `results/cpu/hpa-cpu-bound-80-v3/grafico.png`
-- cpu-bound VPA: `results/cpu/baseline-sub-v3/grafico.png`,
-  `results/cpu/vpa-cpu-bound-cpu-priority-sub-aprendizado-v3/grafico.png`,
-  `results/cpu/vpa-cpu-bound-cpu-memory-balanced-sub-aprendizado-v3/grafico.png`
-- io-bound: `results/io/baseline-v3/grafico.png`, `results/io/hpa-io-bound-cpu-60-v3/grafico.png`,
-  `results/io/hpa-io-bound-memory-70-v3/grafico.png`,
-  `results/io/vpa-io-bound-memory-priority-aprendizado-alta/grafico.png`
-- memory-bound: `results/mem/baseline-v3/grafico.png`, `results/mem/hpa-memory-bound-60-v3/grafico.png`,
-  `results/mem/hpa-memory-bound-80-v3/grafico.png`,
-  `results/mem/vpa-memory-bound-memory-priority-aprendizado-v2/grafico.png`
-- Comparativos de p95 (rodada nova): `results/comparativo_cpu_p95.png`, `results/comparativo_cpu-sub_p95.png`,
-  `results/comparativo_io_p95.png`, `results/comparativo_mem_p95.png`. Estágios numerados a partir de 0 (o pico é o 2).
-  Barra ausente significa que nenhuma requisição teve sucesso.
+**cpu-bound, HPA**
+
+| Configuração | Carga | Ofertada | Vazão | p50 | p95 | p99 | Erros | 404 | Réplicas | CPU (m) | Mem (Mi) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| baseline | baixa | 1,5 | 1,5 | 286 | 343 | 373 | 0 | 0 | 1,0 | 355,9 | 37,0 |
+| baseline | transição | 5 | 2,2 | 35672 | 38392 | 39192 | 253 | 0 | 1,0 | 934,2 | 37,9 |
+| baseline | estável | 5 | 2,26 | 36947 | 38957 | 39823 | 495 | 0 | 1,0 | 984,2 | 38,0 |
+| baseline | descida | 0,5 | 0,95 | 296 | 26531 | 36614 | 1 | 0 | 1,0 | 421,9 | 37,3 |
+| hpa-cpu-bound-cpu-50 | baixa | 1,5 | 1,5 | 277 | 333 | 355 | 0 | 0 | 1,6 | 389,0 | 55,5 |
+| hpa-cpu-bound-cpu-50 | transição | 5 | 4,97 | 404 | 4482 | 5632 | 0 | 0 | 3,4 | 1433,8 | 120,4 |
+| hpa-cpu-bound-cpu-50 | estável | 5 | 5,01 | 318 | 916 | 1304 | 0 | 0 | 4,0 | 1467,2 | 148,0 |
+| hpa-cpu-bound-cpu-50 | descida | 0,5 | 0,51 | 274 | 338 | 349 | 0 | 0 | 2,5 | 310,9 | 91,0 |
+| hpa-cpu-bound-cpu-90 | baixa | 1,5 | 1,5 | 282 | 335 | 375 | 0 | 0 | 1,0 | 322,6 | 37,0 |
+| hpa-cpu-bound-cpu-90 | transição | 5 | 4,97 | 14185 | 21045 | 23074 | 0 | 0 | 2,4 | 1414,8 | 77,2 |
+| hpa-cpu-bound-cpu-90 | estável | 5 | 4,99 | 322 | 1038 | 1436 | 0 | 0 | 4,0 | 1450,4 | 148,0 |
+| hpa-cpu-bound-cpu-90 | descida | 0,5 | 0,51 | 275 | 330 | 456 | 0 | 0 | 2,5 | 297,8 | 94,0 |
+
+**cpu-bound, VPA**
+
+| Configuração | Carga | Ofertada | Vazão | p50 | p95 | p99 | Erros | 404 | Réplicas | CPU (m) | Mem (Mi) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| baseline | baixa | 0,3 | 0,3 | 2298 | 2636 | 2663 | 0 | 0 | 1,0 | 125,6 | 37,0 |
+| baseline | transição | 2,5 | 0,3 | 70762 | 80861 | 87868 | 230 | 0 | 1,0 | 190,6 | 37,8 |
+| baseline | estável | 2,5 | 0,36 | 75769 | 83568 | 87065 | 385 | 0 | 1,0 | 200,3 | 38,0 |
+| baseline | descida | 0,2 | 0,36 | 25970 | 79865 | 83479 | 8 | 0 | 1,0 | 177,0 | 37,7 |
+| vpa-cpu-bound-max-cpu-1 | baixa | 0,3 | 0,3 | 284 | 352 | 375 | 0 | 0 | 1,0 | 79,4 | 37,0 |
+| vpa-cpu-bound-max-cpu-1 | transição | 2,5 | 2,44 | 278 | 334 | 362 | 0 | 0 | 1,0 | 588,4 | 37,0 |
+| vpa-cpu-bound-max-cpu-1 | estável | 2,5 | 2,5 | 276 | 335 | 354 | 0 | 0 | 1,0 | 689,3 | 37,0 |
+| vpa-cpu-bound-max-cpu-1 | descida | 0,2 | 0,25 | 278 | 326 | 372 | 0 | 0 | 1,0 | 182,0 | 37,0 |
+| vpa-cpu-bound-max-cpu-250m | baixa | 0,3 | 0,3 | 706 | 822 | 826 | 0 | 0 | 1,0 | 94,6 | 37,0 |
+| vpa-cpu-bound-max-cpu-250m | transição | 2,5 | 0,93 | 43335 | 48541 | 49586 | 133 | 0 | 1,0 | 436,5 | 37,8 |
+| vpa-cpu-bound-max-cpu-250m | estável | 2,5 | 1,07 | 44641 | 48026 | 48930 | 262 | 0 | 1,0 | 500,2 | 38,0 |
+| vpa-cpu-bound-max-cpu-250m | descida | 0,2 | 0,47 | 735 | 45080 | 46824 | 5 | 0 | 1,0 | 262,8 | 37,4 |
+
+**io-bound, HPA**
+
+| Configuração | Carga | Ofertada | Vazão | p50 | p95 | p99 | Erros | 404 | Réplicas | CPU (m) | Mem (Mi) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| baseline | baixa | 60 | 59,99 | 9 | 16 | 67 | 0 | 0 | 1,0 | 357,0 | 44,7 |
+| baseline | transição | 180 | 173,68 | 3514 | 4274 | 4428 | 0 | 0 | 1,0 | 847,5 | 59,7 |
+| baseline | estável | 180 | 175,55 | 5820 | 9033 | 9308 | 0 | 0 | 1,0 | 966,6 | 69,7 |
+| baseline | descida | 10 | 19,33 | 13 | 2280 | 8351 | 0 | 0 | 1,0 | 220,5 | 70,0 |
+| hpa-io-bound-cpu-60 | baixa | 60 | 59,99 | 9 | 20 | 337 | 0 | 0 | 2,6 | 435,1 | 101,9 |
+| hpa-io-bound-cpu-60 | transição | 180 | 179,91 | 12 | 144 | 482 | 0 | 0 | 4,0 | 1029,7 | 181,7 |
+| hpa-io-bound-cpu-60 | estável | 180 | 179,99 | 13 | 131 | 449 | 0 | 0 | 4,0 | 1184,0 | 195,9 |
+| hpa-io-bound-cpu-60 | descida | 10 | 10,03 | 12 | 20 | 42 | 5 | 0 | 2,7 | 247,7 | 141,8 |
+| hpa-io-bound-memory-70 | baixa | 60 | 59,99 | 9 | 18 | 119 | 0 | 0 | 1,0 | 383,9 | 46,5 |
+| hpa-io-bound-memory-70 | transição | 180 | 175,62 | 1198 | 3011 | 3099 | 0 | 0 | 1,0 | 888,4 | 60,9 |
+| hpa-io-bound-memory-70 | estável | 180 | 173,26 | 9143 | 12267 | 12415 | 0 | 0 | 1,0 | 952,5 | 69,8 |
+| hpa-io-bound-memory-70 | descida | 10 | 22,13 | 12 | 4121 | 10875 | 0 | 0 | 1,0 | 249,3 | 71,1 |
+
+**io-bound, VPA**
+
+| Configuração | Carga | Ofertada | Vazão | p50 | p95 | p99 | Erros | 404 | Réplicas | CPU (m) | Mem (Mi) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| baseline | baixa | 10 | 10,0 | 8 | 13 | 25 | 0 | 0 | 1,0 | 58,6 | 36,9 |
+| baseline | transição | 70 | 40,19 | 27531 | 31982 | 32179 | 2415 | 0 | 1,0 | 260,5 | 52,3 |
+| baseline | estável | 70 | 36,25 | 31711 | 32150 | 32306 | 6060 | 0 | 1,0 | 299,3 | 59,4 |
+| baseline | descida | 5 | 11,44 | 14 | 24994 | 31174 | 2 | 0 | 1,0 | 136,8 | 60,8 |
+| vpa-io-bound-max-cpu-1 | baixa | 10 | 10,0 | 9 | 12 | 18 | 0 | 0 | 1,0 | 64,6 | 37,0 |
+| vpa-io-bound-max-cpu-1 | transição | 70 | 69,93 | 9 | 19 | 216 | 0 | 0 | 1,0 | 411,9 | 47,4 |
+| vpa-io-bound-max-cpu-1 | estável | 70 | 70,0 | 9 | 20 | 174 | 0 | 0 | 1,0 | 518,7 | 57,0 |
+| vpa-io-bound-max-cpu-1 | descida | 5 | 5,05 | 10 | 17 | 22 | 0 | 0 | 1,0 | 119,4 | 58,0 |
+| vpa-io-bound-max-cpu-200m | baixa | 10 | 10,0 | 9 | 12 | 55 | 0 | 0 | 1,0 | 64,9 | 37,6 |
+| vpa-io-bound-max-cpu-200m | transição | 70 | 54,56 | 13896 | 31159 | 31374 | 233 | 0 | 1,0 | 357,9 | 54,3 |
+| vpa-io-bound-max-cpu-200m | estável | 70 | 49,76 | 31264 | 31602 | 31738 | 3751 | 0 | 1,0 | 396,1 | 60,5 |
+| vpa-io-bound-max-cpu-200m | descida | 5 | 13,58 | 12 | 23976 | 30479 | 3 | 0 | 1,0 | 166,4 | 61,8 |
+
+**memory-bound, HPA**
+
+| Configuração | Carga | Ofertada | Vazão | p50 | p95 | p99 | Erros | 404 | Réplicas | CPU (m) | Mem (Mi) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| baseline | baixa | 20 | 20,0 | 4 | 6 | 8 | 0 | 0 | 1,0 | 34,4 | 26,7 |
+| baseline | transição | 100 | 94,34 | 3 | 5 | 7 | 233 | 441 | 1,0 | 154,1 | 149,7 |
+| baseline | estável | 100 | 66,37 | 3 | 6 | 7739 | 196 | 5857 | 1,0 | 160,4 | 144,0 |
+| baseline | descida | 10 | 8,22 | 4 | 6 | 8 | 0 | 327 | 1,0 | 36,9 | 236,2 |
+| hpa-memory-bound-60 | baixa | 20 | 20,0 | 4 | 6 | 7 | 0 | 0 | 1,0 | 34,8 | 25,9 |
+| hpa-memory-bound-60 | transição | 100 | 78,88 | 3 | 5 | 6 | 0 | 2528 | 2,0 | 142,7 | 150,3 |
+| hpa-memory-bound-60 | estável | 100 | 61,0 | 3 | 5 | 7 | 40 | 6980 | 4,0 | 166,0 | 500,2 |
+| hpa-memory-bound-60 | descida | 10 | 6,08 | 4 | 5 | 6 | 0 | 714 | 4,0 | 45,3 | 532,8 |
+| hpa-memory-bound-80 | baixa | 20 | 20,0 | 4 | 6 | 7 | 0 | 0 | 1,0 | 36,8 | 26,0 |
+| hpa-memory-bound-80 | transição | 100 | 85,92 | 3 | 5 | 7 | 0 | 1683 | 1,6 | 153,6 | 168,5 |
+| hpa-memory-bound-80 | estável | 100 | 54,12 | 3 | 5 | 7 | 0 | 8259 | 3,7 | 160,6 | 317,8 |
+| hpa-memory-bound-80 | descida | 10 | 5,83 | 4 | 6 | 8 | 0 | 759 | 4,0 | 44,5 | 526,0 |
+
+**memory-bound, VPA**
+
+| Configuração | Carga | Ofertada | Vazão | p50 | p95 | p99 | Erros | 404 | Réplicas | CPU (m) | Mem (Mi) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| baseline | baixa | 20 | 20,0 | 4 | 6 | 8 | 0 | 0 | 1,0 | 34,4 | 26,7 |
+| baseline | transição | 100 | 94,34 | 3 | 5 | 7 | 233 | 441 | 1,0 | 154,1 | 149,7 |
+| baseline | estável | 100 | 66,37 | 3 | 6 | 7739 | 196 | 5857 | 1,0 | 160,4 | 144,0 |
+| baseline | descida | 10 | 8,22 | 4 | 6 | 8 | 0 | 327 | 1,0 | 36,9 | 236,2 |
+| vpa-memory-bound-max-mem-160mi | baixa | 20 | 20,0 | 4 | 6 | 8 | 0 | 0 | 1,0 | 39,4 | 23,8 |
+| vpa-memory-bound-max-mem-160mi | transição | 100 | 99,95 | 3 | 5 | 7 | 0 | 0 | 1,0 | 162,7 | 151,6 |
+| vpa-memory-bound-max-mem-160mi | estável | 100 | 67,72 | 3 | 6 | 7638 | 203 | 5608 | 0,9 | 162,6 | 162,7 |
+| vpa-memory-bound-max-mem-160mi | descida | 10 | 5,66 | 4 | 6 | 8 | 0 | 789 | 1,0 | 37,3 | 106,2 |
+| vpa-memory-bound-max-mem-1gi | baixa | 20 | 20,0 | 4 | 6 | 7 | 0 | 0 | 1,0 | 39,5 | 27,4 |
+| vpa-memory-bound-max-mem-1gi | transição | 100 | 99,96 | 3 | 5 | 6 | 0 | 0 | 1,0 | 157,4 | 149,7 |
+| vpa-memory-bound-max-mem-1gi | estável | 100 | 100,0 | 3 | 5 | 6 | 0 | 0 | 1,0 | 175,1 | 396,0 |
+| vpa-memory-bound-max-mem-1gi | descida | 10 | 10,04 | 4 | 5 | 7 | 0 | 0 | 1,0 | 51,5 | 451,0 |

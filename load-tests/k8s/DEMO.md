@@ -1,4 +1,4 @@
-# Demonstração em sala (~12 min)
+# Demonstração em sala (~15 min)
 
 Antes: `cd load-tests/k8s` no notebook; um segundo terminal com ssh na VM; testar tudo em casa uma vez.
 
@@ -10,54 +10,31 @@ kubectl get pods -n kube-system | grep -E "metrics|vpa"
 kubectl top pods
 ```
 
-## 2. HPA no cpu-bound (~7 min)
+## 2. HPA no cpu-bound (~5 min)
 
-Terminal da VM: `watch -n 5 'kubectl get hpa,pods; kubectl top pods'`
+VM: `watch -n 5 'kubectl get hpa,pods; kubectl top pods'`
 
-Notebook:
+Notebook: `./run_experiment.sh cpu-demo hpa-cpu-bound-cpu-50`
 
-```bash
-TAG=demo ./run_experiment.sh cpu ../../k8s/hpa/cpu/hpa-cpu-bound-60.yaml 1:30,3:90,6:150,0.2:90
-```
-
-Mostrar: CPU passa de 60% do request, réplicas sobem (4 prontas; a 5ª pode ficar Pending por falta de CPU), p95 do pico fica em ~2 s, e no fim as réplicas
-começam a descer.
+Mostrar: CPU passa de 50% do request, as réplicas sobem até 4, a latência cai e no fim elas descem.
 
 ## 3. Enquanto roda: resultados prontos
 
-- `results/cpu/baseline-v3/grafico.png` x `results/cpu/hpa-cpu-bound-60-v3/grafico.png`
-- `results/comparativo_cpu_p95.png` (só depois de rodar `python3 compare.py` de novo)
+`results/<app>/<hpa|vpa>/comparativo.png`, e o `grafico.png` de cada configuração.
 
-## 4. VPA (~3 min, depois do passo 2)
+## 4. VPA no io-bound (~8 min, depois do passo 2)
 
-Notebook (envia o manifesto atual; a cópia do repositório na VM pode estar desatualizada):
+VM: `watch -n 5 'kubectl get vpa,pods; kubectl describe vpa | grep -A12 Recommendation'`
 
-```bash
-. ./vm.env
-ssh -p $VM_PORT -i $VM_KEY ubuntu@$VM_HOST 'kubectl apply -f -' < ../../k8s/vpa/memory/vpa-memory-bound-memory-priority.yaml
-```
+Notebook: `./run_experiment.sh smoke vpa-io-bound-max-cpu-1`
 
-VM:
-
-```bash
-kubectl get vpa -w                       # recomendação aparece em 1 a 2 min
-kubectl describe vpa memory-bound-memory
-kubectl get pods -w                      # o updater recria o pod
-kubectl get pod -l app=memory-bound -o jsonpath='{.items[0].spec.containers[0].resources}'
-```
-
-Mostrar: o request muda e o limit fica igual (`RequestsOnly`).
-Plano B, se o updater demorar: `results/mem/vpa-memory-bound-memory-priority-aprendizado-v2/learn_state.txt`.
-
-## 5. Limpar
-
-```bash
-kubectl delete hpa,vpa --all && kubectl rollout restart deploy
-```
+Mostrar: a recomendação aparece, o updater recria o pod com mais CPU e o p95 cai de segundos para milissegundos.
+Se faltar tempo: `results/io/vpa/vpa-io-bound-max-cpu-1/learn_state.txt` e `results/io/vpa/comparativo.png`.
 
 ## Perguntas prováveis
 
-- **Por que o VPA não melhorou o cpu-bound?** Com `RequestsOnly` o limit fica em 1 CPU: falta capacidade, não reserva. No cenário sub-provisionado, em que o limit também sobe, o VPA resolveu.
-- **Por que latências de minutos?** A taxa de chegada é maior que a capacidade: é fila.
-- **Por que o gerador roda na VM?** O caminho VM→notebook limitava o download a ~2 MB/s.
-- **Por que 60% e não 80%?** A política de 80% escala mais tarde e mais devagar (muda o alvo e o `behavior`): p95 de 6,7 s contra 2,1 s, uma execução cada.
+- **Como sabem que a aplicação estava saturada?** Calibração com 1 réplica, e no baseline há throttling de CPU ou OOM medidos no cgroup.
+- **Os p95 incluem a troca de pods?** O pico é separado em transição (primeiros 120 s) e regime estável (últimos 180 s).
+- **Por que o HPA de memória não escalou o io-bound?** A memória ficou em ~70 Mi, abaixo de 70% do request; o gargalo é CPU.
+- **Por que o HPA piorou o memory-bound?** Cada réplica tem seus próprios dados: a leitura cai em um pod que não tem a chave (404).
+- **Por que o VPA com teto baixo não resolveu?** O teto fica abaixo do que a carga precisa.

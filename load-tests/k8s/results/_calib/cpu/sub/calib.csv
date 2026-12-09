@@ -1,0 +1,5 @@
+offered_rps,completed_rps,p50_ms,p95_ms,p99_ms,errors,error_pct,error_codes,cpu_cores,cpu_lim_cores,throttled_pct,mem_mb,mem_anon_mb,mem_peak_mb,mem_lim_mb,cpu_psi,mem_psi,io_psi,io_read_mbs,io_write_mbs,mem_events_max,oom_kills,restarts,reason,node_cpu_pct,node_steal_pct,verdict,bottleneck
+0.3,0.3,2180.4,2402.3,2402.3,0,0.0,,0.14,0.2,78.8,37.2,35.5,38.5,256.0,45.7,0.0,0.0,0.0,0.0,0,0,0,,14.7,0.1,ok,CPU
+0.6,0.22,56419.3,59781.9,59781.9,28,77.78,0:28,0.2,0.2,99.0,38.9,36.4,39.5,256.0,65.7,0.0,0.0,0.0,0.0,0,0,0,,15.4,0.1,SATURADO,CPU
+0.9,0.12,,,,54,100.0,0:54,0.2,0.2,99.5,39.2,36.6,39.6,256.0,67.89,0.0,0.0,0.0,0.0,0,0,0,,15.4,0.1,SATURADO,CPU
+1.2,0.0,,,,73,100.0,0:73,0.2,0.2,100.0,39.1,36.7,40.2,256.0,67.74,0.0,0.0,0.0,0.0,0,0,0,,15.2,0.1,SATURADO,CPU

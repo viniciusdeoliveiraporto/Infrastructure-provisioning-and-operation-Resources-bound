@@ -15,6 +15,8 @@ p.add_argument("--number", default="999999999989")   # cpu: ~0.35s de CPU por re
 p.add_argument("--size-kb", type=int, default=1024)  # io: tamanho do arquivo / mem: valor do PUT
 p.add_argument("--keys", type=int, default=2800)     # mem: espaco de chaves
 p.add_argument("--put-pct", type=int, default=30)    # mem: % de escritas
+p.add_argument("--recent", type=int, default=0)      # io: GET so nos N ids mais novos (0 = todos); o runner apaga os antigos
+p.add_argument("--max-wait", type=float, default=0)  # nao envia (status 0) o que atrasou mais que N s na fila do cliente (0 = nunca)
 a = p.parse_args()
 stages = [(float(r), float(s)) for r, s in (x.split(":") for x in a.stages.split(","))]
 payload = os.urandom(a.size_kb * 1024)
@@ -48,7 +50,9 @@ def one(conn):
         with ids_lock: ids.append(k)
     if a.app == "io" and r.status == 201:
         import json
-        with ids_lock: ids.append(json.loads(data)["file"]["id"])
+        with ids_lock:
+            ids.append(json.loads(data)["file"]["id"])
+            if a.recent: del ids[:-a.recent]
     return r.status
 
 def worker():
@@ -57,7 +61,8 @@ def worker():
         if sched is None: return
         # conexao TCP nova por requisicao: o kube-proxy so balanceia conexoes, keep-alive prendia a carga em um pod
         conn = http.client.HTTPConnection(a.host, a.port, timeout=60)
-        try: st = one(conn)
+        # sem isso a fila do cliente vaza o pico para a descida e a execucao leva muito mais que os estagios
+        try: st = 0 if a.max_wait and time.time() - sched > a.max_wait else one(conn)
         except Exception as e: errs.add(repr(e)[:80]); st = 0
         finally: conn.close()
         with rows_lock: rows.append((round(sched - t0, 3), stage, round((time.time() - sched) * 1000, 1), st))
@@ -74,6 +79,7 @@ threading.Thread(target=reporter, daemon=True).start()
 ws = [threading.Thread(target=worker, daemon=True) for _ in range(a.workers)]
 [w.start() for w in ws]
 nxt = time.time()
+open(a.out + ".t0", "w").write(f"{nxt}\n")   # alinha as requisicoes com o cluster.log (mesmo relogio, na VM)
 for i, (rps, secs) in enumerate(stages):
     stage_now[0] = i; print(f"[+{time.time()-t0:5.0f}s] >>> inicia estagio {i+1}/{len(stages)}: {rps:g} rps por {secs:g}s", flush=True)
     end = nxt + secs
@@ -81,9 +87,10 @@ for i, (rps, secs) in enumerate(stages):
         d = nxt - time.time()
         if d > 0: time.sleep(d)
         q.put((nxt, i)); sent[0] += 1; nxt += 1.0 / rps
-print(f"[+{time.time()-t0:5.0f}s] geracao encerrada; aguardando {sent[0]-len(rows)} requisicoes em voo (ate 90s)", flush=True)
+print(f"[+{time.time()-t0:5.0f}s] geracao encerrada; aguardando {sent[0]-len(rows)} requisicoes em voo (ate 130s)", flush=True)
 for _ in ws: q.put((None, None))
-for w in ws: w.join(timeout=90)
+fim = time.time() + 130   # prazo unico, nao 90 s por worker
+for w in ws: w.join(timeout=max(0, fim - time.time()))
 with open(a.out, "w", newline="") as f:
     w = csv.writer(f); w.writerow(["t", "stage", "latency_ms", "status"]); w.writerows(sorted(rows))
 stop.set(); print(*errs, sep="\n"); print(f"{len(rows)} reqs, erros={sum(1 for r in rows if r[3] not in (200,201,204,404))}")

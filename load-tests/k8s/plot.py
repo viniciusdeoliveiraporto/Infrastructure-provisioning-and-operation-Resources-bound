@@ -1,70 +1,139 @@
 #!/usr/bin/env python3
-"""Gera graficos e resumo de uma execucao: plot.py results/<app>/<config> [...]"""
-import csv, sys, os
+"""Resumo (resumo.csv) e grafico de uma execucao: plot.py results/<app>/<hpa|vpa>/<config> [...]
+O estagio de pico sai em duas janelas: transicao (primeiros 120 s) e regime estavel (ultimos 180 s)."""
+import csv, os, sys
 from collections import defaultdict
 import matplotlib; matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-def rnd(v): return round(v) if v == v else ""  # NaN (estagio sem nenhuma resposta ok) vira vazio
+OK = ("200", "201", "204")
+COLS = ["janela", "inicio_s", "fim_s", "ofertado_rps", "concluidas_rps", "erros", "n404", "p50_ms", "p95_ms", "p99_ms",
+        "cpu_m", "mem_Mi", "replicas_media", "replicas_max", "throttled_pct", "restarts", "oom"]
 
-def pct(l, p): l = sorted(l); return l[min(len(l) - 1, int(len(l) * p))] if l else float("nan")
 
-def cpu_m(x): return float(x[:-1]) if x.endswith("m") else float(x) * 1000
-def mem_mi(x): return float(x[:-2]) if x.endswith("Mi") else float(x[:-2]) * 1024 if x.endswith("Gi") else float(x) / 2**20
+def pct(v, q):
+    v = sorted(v)
+    return round(v[min(len(v) - 1, int(len(v) * q))]) if v else ""
 
-def load(d):
-    req = list(csv.DictReader(open(f"{d}/requests.csv")))
-    stages = [(float(x.split(":")[0]), float(x.split(":")[1])) for x in open(f"{d}/stages.txt").read().strip().split(",")]
-    cl = defaultdict(list)
-    for line in open(f"{d}/cluster.log"):
-        p = line.strip().split("|")
-        if len(p) >= 4: cl[p[1]].append([int(p[0])] + p[2:])
-    return req, stages, cl
+
+def mean(v):
+    return round(sum(v) / len(v), 1) if v else ""
+
+
+def windows(stages):
+    peak = max(range(len(stages)), key=lambda i: stages[i][0])
+    lo = 0
+    for i, (rps, secs) in enumerate(stages):
+        hi = lo + secs
+        if i == peak:
+            yield "pico_transicao", lo, min(hi, lo + 120), rps
+            yield "pico_estavel", max(lo, hi - 180), hi, rps
+        else:
+            yield f"estagio_{i + 1}", lo, hi, rps
+        lo = hi
+
+
+def throttled(cg, lo, hi):
+    """% de periodos estrangulados: delta dos contadores de cada container dentro da janela."""
+    first, last = {}, {}
+    for t, pod, cid, per, thr, *_ in cg:
+        if lo <= t < hi and per:
+            first.setdefault((pod, cid), (int(per), int(thr)))
+            last[pod, cid] = (int(per), int(thr))
+    per = sum(last[k][0] - first[k][0] for k in last)
+    return round(100 * sum(last[k][1] - first[k][1] for k in last) / per, 1) if per else ""
+
+
+def restarts(rst, lo, hi):
+    """(restarts, OOMKilled) ocorridos na janela; pods recriados pelo VPA/HPA nascem com contador 0."""
+    if not rst:
+        return "", ""
+    start, prev, n, oom = rst[0][0], {}, 0, 0
+    for t, pod, count, reason in rst:
+        count = int(count)
+        new = count - prev.get(pod, count if t == start else 0)
+        prev[pod] = count
+        if lo <= t < hi and new > 0:
+            n += new
+            oom += new if reason == "OOMKilled" else 0
+    return n, oom
+
 
 def run(d):
-    req, stages, cl = load(d)
-    bounds = [0]; [bounds.append(bounds[-1] + s) for _, s in stages]
-    # tempo zero = primeira requisicao; coletor comecou ~10s antes
-    tcl0 = min(r[0] for rs in cl.values() for r in rs) + 10
-    sm = {}
-    for i, (rps, secs) in enumerate(stages):
-        rows = [x for x in req if int(x["stage"]) == i]
-        lat = [float(x["latency_ms"]) for x in rows if x["status"] in ("200", "201", "204")]
-        err = sum(1 for x in rows if x["status"] not in ("200", "201", "204", "404"))
-        # vazao = respostas ok CONCLUIDAS dentro da janela do estagio, nao as enviadas nele
-        done = sum(1 for x in req if x["status"] in ("200", "201", "204") and bounds[i] <= float(x["t"]) + float(x["latency_ms"]) / 1000 < bounds[i + 1])
-        sm[i] = dict(rps_alvo=rps, dur=secs, reqs=len(rows), rps_real=round(done / secs, 2), p50=rnd(pct(lat, .5)), p95=rnd(pct(lat, .95)), p99=rnd(pct(lat, .99)), erros=err)
-    # series do cluster (somando pods do deployment alvo)
-    dep = {"cpu": "cpu-bound", "io": "io-bound", "mem": "memory-bound"}[d.rstrip("/").split("/")[-2]]
-    rep, des, cpu, mem, rcpu = [], [], defaultdict(float), defaultdict(float), []
-    for t, n, spec, ready, rc, rm in [r[:6] for r in cl["deploy"] if r[1] == dep]:
-        rep.append((t - tcl0, int(ready or 0))); des.append((t - tcl0, int(spec or 0)))
-        rcpu.append((t - tcl0, rc))
-    for t, pod, c, m in [r[:4] for r in cl["top"] if r[1].startswith(dep)]:
-        cpu[t - tcl0] += float(c); mem[t - tcl0] += float(m)
-    rq_c, rq_m = defaultdict(float), defaultdict(float)
-    for t, pod, c, m, ph in [r[:5] for r in cl["pod"] if r[1].startswith(dep) and len(r) >= 5 and r[2]]:
-        if ph == "Running": rq_c[t - tcl0] += cpu_m(c); rq_m[t - tcl0] += mem_mi(m)
-    fig, ax = plt.subplots(4, 1, figsize=(10, 11), sharex=True)
-    ax[0].step(*zip(*des), where="post", color="C0", lw=2.5, label="desejadas (spec)"); ax[0].step(*zip(*rep), where="post", color="C9", ls="--", label="prontas"); ax[0].set_ylabel("réplicas"); ax[0].legend(loc="upper left", fontsize=8)
-    ax[1].plot(*zip(*sorted(cpu.items())), color="C1"); ax[1].set_ylabel("CPU total (m)")
-    if rq_c: ax[1].step(*zip(*sorted(rq_c.items())), where="post", color="C1", ls="--", label="request somado dos pods"); ax[1].legend(loc="upper left", fontsize=8)
-    ax[2].plot(*zip(*sorted(mem.items())), color="C2"); ax[2].set_ylabel("Memória total (Mi)")
-    if rq_m: ax[2].step(*zip(*sorted(rq_m.items())), where="post", color="C2", ls="--", label="request somado dos pods"); ax[2].legend(loc="upper left", fontsize=8)
-    # latencia p95 por janela de 10 s
-    w = defaultdict(list)
-    for x in req:
-        if x["status"] in ("200", "201", "204"): w[int(float(x["t"]) // 10) * 10].append(float(x["latency_ms"]))
-    ts = sorted(w); ax[3].plot(ts, [pct(w[t], .95) for t in ts], color="C3"); ax[3].set_ylabel("latência p95 (ms)"); ax[3].set_yscale("log"); ax[3].set_xlabel("tempo (s)")
-    for a in ax:
-        for b in bounds[1:-1]: a.axvline(b, color="gray", ls=":", lw=1)
-    ax[0].set_title(os.path.relpath(d).replace("results/", "") + "  (linhas = mudança de nível de carga: " + " → ".join(f"{r:g} rps" for r, _ in stages) + ")", fontsize=9)
-    fig.tight_layout(); fig.savefig(f"{d}/grafico.png", dpi=110); plt.close(fig)
+    d = os.path.abspath(d)
+    req = [(float(r["t"]), float(r["latency_ms"]), r["status"]) for r in csv.DictReader(open(f"{d}/requests.csv"))]
+    stages = [tuple(map(float, x.split(":"))) for x in open(f"{d}/stages.txt").read().strip().split(",")]
+    log = [p for p in (line.rstrip("\n").split("|") for line in open(f"{d}/cluster.log")) if len(p) >= 3 and p[0].isdigit()]
+    # execucoes antigas nao tem t0.txt: o coletor comecava ~10 s antes da carga
+    t0 = float(open(f"{d}/t0.txt").read()) if os.path.exists(f"{d}/t0.txt") else min(int(p[0]) for p in log) + 10
+    cl = defaultdict(list)
+    for p in log:
+        cl[p[1]].append([int(p[0]) - t0] + p[2:])
+    app = next(a for a in ("cpu", "io", "memory") if f"/{a}/" in d) + "-bound"
+    ready, spec = {}, {}
+    for t, name, s, r, *_ in cl["deploy"]:
+        if name == app:
+            spec[t], ready[t] = int(s or 0), int(r or 0)
+    cpu, mem = defaultdict(float), defaultdict(float)
+    for t, pod, c, m in cl["top"]:
+        if pod.startswith(app):
+            cpu[t] += float(c); mem[t] += float(m)
+
+    inside = lambda series, lo, hi: [v for t, v in series.items() if lo <= t < hi]
+    rows = []
+    for name, lo, hi, rps in windows(stages):
+        sent = [r for r in req if lo <= r[0] < hi]
+        lat = [ms for _, ms, st in sent if st in OK]
+        n, oom = restarts(cl["rst"], lo, hi)
+        rows.append(dict(zip(COLS, [
+            name, int(lo), int(hi), f"{rps:g}",
+            round(sum(1 for t, ms, st in req if st in OK and lo <= t + ms / 1000 < hi) / (hi - lo), 2),
+            sum(1 for r in sent if r[2] not in OK + ("404",)), sum(1 for r in sent if r[2] == "404"),
+            pct(lat, .5), pct(lat, .95), pct(lat, .99), mean(inside(cpu, lo, hi)), mean(inside(mem, lo, hi)),
+            mean(inside(ready, lo, hi)), max(inside(ready, lo, hi), default=""), throttled(cl["cg"], lo, hi), n, oom])))
     with open(f"{d}/resumo.csv", "w", newline="") as f:
-        wr = csv.writer(f); wr.writerow(["estagio"] + list(sm[0].keys()) + ["replicas_max", "cpu_max_m", "mem_max_Mi", "n404"])
-        for i, s in sm.items():
-            lo, hi = bounds[i], bounds[i + 1]
-            wr.writerow([i] + list(s.values()) + [max([r for t, r in rep if lo <= t < hi] or [0]), max([v for t, v in cpu.items() if lo <= t < hi] or [0]), max([v for t, v in mem.items() if lo <= t < hi] or [0]), sum(1 for x in req if int(x["stage"]) == i and x["status"] == "404")])
+        w = csv.DictWriter(f, COLS); w.writeheader(); w.writerows(rows)
     print(open(f"{d}/resumo.csv").read())
 
-for d in sys.argv[1:]: run(d.rstrip("/"))
+    fig, ax = plt.subplots(5, 1, figsize=(10, 13), sharex=True)
+    line = lambda a, s, **kw: s and a.plot(*zip(*sorted(s.items())), **kw)
+    line(ax[0], spec, drawstyle="steps-post", lw=2.5, label="desejadas")
+    line(ax[0], ready, drawstyle="steps-post", ls="--", label="prontas")
+    ax[0].set_ylabel("réplicas"); ax[0].legend(fontsize=8)
+    line(ax[1], cpu, color="C1"); ax[1].set_ylabel("CPU total (m)")
+    line(ax[2], mem, color="C2"); ax[2].set_ylabel("memória total (Mi)")
+    times = sorted({r[0] for r in cl["cg"]})
+    thr = {b: v for a, b in zip(times, times[1:]) if (v := throttled(cl["cg"], a, b + .1)) != ""}
+    line(ax[3], thr, color="C4"); ax[3].set_ylabel("throttling (% períodos)")
+    win = defaultdict(list)
+    for t, ms, st in req:
+        if st in OK:
+            win[int(t // 10) * 10].append(ms)
+    line(ax[4], {t: pct(v, .95) for t, v in win.items()}, color="C3")
+    ax[4].set_ylabel("latência p95 (ms)"); ax[4].set_yscale("log"); ax[4].set_xlabel("tempo (s)")
+    seen = {}
+    for t, pod, count, reason in cl["rst"]:
+        if int(count) > seen.get(pod, int(count) if t == cl["rst"][0][0] else 0):
+            ax[2].axvline(t, color="red", lw=1)
+            ax[2].annotate(reason or "restart", (t, 0), color="red", fontsize=7, rotation=90)
+        seen[pod] = int(count)
+    for a in ax:
+        edge = 0
+        for _, secs in stages[:-1]:
+            edge += secs; a.axvline(edge, color="gray", ls=":", lw=1)
+    ax[0].set_title(d.split("results/")[-1] + "  (carga: " + " → ".join(f"{r:g} rps" for r, _ in stages) + ")", fontsize=9)
+    fig.tight_layout(); fig.savefig(f"{d}/grafico.png", dpi=110); plt.close(fig)
+
+
+def selftest():
+    assert [w[:3] for w in windows([(1, 120), (5, 360), (1, 180)])] == [
+        ("estagio_1", 0, 120), ("pico_transicao", 120, 240), ("pico_estavel", 300, 480), ("estagio_3", 480, 660)]
+    cg = [[0, "p", "a", "100", "0"], [10, "p", "a", "200", "50"], [20, "p", "b", "10", "0"], [30, "p", "b", "110", "100"]]
+    assert throttled(cg, 0, 40) == 75.0
+    rst = [[0, "p", "0", ""], [10, "p", "2", "OOMKilled"], [20, "q", "1", "Error"]]
+    assert restarts(rst, 0, 15) == (2, 2) and restarts(rst, 15, 30) == (1, 0) and restarts([], 0, 1) == ("", "")
+    print("selftest OK")
+
+
+if __name__ == "__main__":
+    selftest() if sys.argv[1:] == ["--selftest"] else [run(d) for d in sys.argv[1:]]

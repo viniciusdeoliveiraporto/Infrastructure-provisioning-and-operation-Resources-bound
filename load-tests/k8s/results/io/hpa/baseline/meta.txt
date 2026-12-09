@@ -1,0 +1,3 @@
+grupo=io-hpa config=baseline req=- lim=- aprendizado=- keep=2000 loadgen="--size-kb 128 --recent 500 --workers 64 --max-wait 30"
+fim=2026-12-08 19:07:53 -03
+steal_max=1% cpu_media=44% load1_max=7.6

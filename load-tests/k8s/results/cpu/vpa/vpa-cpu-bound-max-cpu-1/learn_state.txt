@@ -1,0 +1,54 @@
+Name:         cpu-bound-max-cpu-1
+Namespace:    default
+Labels:       <none>
+Annotations:  <none>
+API Version:  autoscaling.k8s.io/v1
+Kind:         VerticalPodAutoscaler
+Metadata:
+  Creation Timestamp:  2026-12-08T20:33:43Z
+  Generation:          1
+  Resource Version:    1048492
+  UID:                 99881fe5-7361-4e8d-bf31-b8e7e4750cf3
+Spec:
+  Resource Policy:
+    Container Policies:
+      Container Name:  cpu-bound
+      Controlled Resources:
+        cpu
+      Controlled Values:  RequestsAndLimits
+      Max Allowed:
+        Cpu:  1
+      Min Allowed:
+        Cpu:  100m
+  Target Ref:
+    API Version:  apps/v1
+    Kind:         Deployment
+    Name:         cpu-bound
+  Update Policy:
+    Update Mode:  Recreate
+Status:
+  Conditions:
+    Last Transition Time:  2026-12-08T20:34:42Z
+    Status:                True
+    Type:                  RecommendationProvided
+  Observed Generation:     1
+  Recommendation:
+    Container Recommendations:
+      Container Name:  cpu-bound
+      Lower Bound:
+        Cpu:  432m
+      Target:
+        Cpu:  864m
+      Uncapped Target:
+        Cpu:  864m
+      Upper Bound:
+        Cpu:  1
+Events:
+  Type    Reason      Age    From         Message
+  ----    ------      ----   ----         -------
+  Normal  EvictedPod  5m55s  vpa-updater  VPA Updater evicted Pod cpu-bound-5dc4c57878-f4xz7 to apply resource recommendation.
+  Normal  EvictedPod  115s   vpa-updater  VPA Updater evicted Pod cpu-bound-5dc4c57878-sqbs6 to apply resource recommendation.
+NAME                            READY   STATUS    RESTARTS   AGE    IP             NODE       NOMINATED NODE   READINESS GATES
+cpu-bound-5dc4c57878-z8srp      1/1     Running   0          115s   10.244.0.43    minikube   <none>           <none>
+io-bound-65bd7fd5cd-pvzwd       1/1     Running   0          87m    10.244.0.253   minikube   <none>           <none>
+memory-bound-7cf874c847-rp27c   1/1     Running   0          128m   10.244.0.233   minikube   <none>           <none>

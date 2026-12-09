@@ -1,0 +1,3 @@
+grupo=memory-hpa config=hpa-memory-bound-60 req=memory=128Mi lim=memory=256Mi aprendizado=- keep=0 loadgen="--size-kb 64 --keys 4000 --put-pct 30 --workers 64 --max-wait 30"
+fim=2026-12-08 20:47:49 -03
+steal_max=1% cpu_media=19% load1_max=2.67
