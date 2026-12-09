@@ -1,0 +1,3 @@
+grupo=cpu-hpa config=baseline req=- lim=- aprendizado=- keep=0 loadgen="--number 999999999989 --workers 16 --max-wait 30"
+fim=2026-12-08 16:29:15 -03
+steal_max=0% cpu_media=28% load1_max=3.43

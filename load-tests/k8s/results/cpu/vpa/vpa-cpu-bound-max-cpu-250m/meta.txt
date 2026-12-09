@@ -1,0 +1,3 @@
+grupo=cpu-vpa config=vpa-cpu-bound-max-cpu-250m req=cpu=100m lim=cpu=200m aprendizado=2.5:600 keep=0 loadgen="--number 999999999989 --workers 16 --max-wait 30"
+fim=2026-12-08 17:32:16 -03
+steal_max=0% cpu_media=20% load1_max=3.61

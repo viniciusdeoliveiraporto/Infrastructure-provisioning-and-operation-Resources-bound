@@ -1,0 +1,5 @@
+janela,inicio_s,fim_s,ofertado_rps,concluidas_rps,erros,n404,p50_ms,p95_ms,p99_ms,cpu_m,mem_Mi,replicas_media,replicas_max,throttled_pct,restarts,oom
+estagio_1,0,120,10,10.0,0,0,9,12,55,64.9,37.6,1.0,1,2.7,0,0
+pico_transicao,120,240,70,54.56,233,0,13896,31159,31374,357.9,54.3,1.0,1,97.4,0,0
+pico_estavel,300,480,70,49.76,3751,0,31264,31602,31738,396.1,60.5,1.0,1,98.1,0,0
+estagio_3,480,660,5,13.58,3,0,12,23976,30479,166.4,61.8,1.0,1,19.4,0,0

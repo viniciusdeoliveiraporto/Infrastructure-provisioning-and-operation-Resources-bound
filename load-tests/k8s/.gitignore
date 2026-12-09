@@ -1,0 +1,19 @@
+vm.env
+__pycache__/
+# resultados: so os resumos; logs brutos, smoke e execucoes antigas (_*) ficam fora
+results/**
+!results/**/
+!results/*/*/comparativo.md
+!results/*/*/comparativo.png
+!results/*/*/*/resumo.csv
+!results/*/*/*/grafico.png
+!results/*/*/*/stages.txt
+!results/*/*/*/policy.yaml
+!results/*/*/*/meta.txt
+!results/*/*/*/learn_state.txt
+!results/_calib/*/*/tabela.txt
+!results/_calib/*/*/calib.csv
+!results/_calib/*/*/params.txt
+results/_smoke/
+results/_old/
+results/_demo/

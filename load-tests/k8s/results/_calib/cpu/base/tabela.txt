@@ -1,0 +1,8 @@
+ofert  concl     p95ms  erros   cpu  thr%  memMi  anonMi  psiCPU  psiMEM  psiIO  rdMB/s  wrMB/s  rst   no%  veredito  gargalo
+  2.0    2.0     347.2      0  0.54   0.7   37.2    35.5    0.55     0.0    0.0     0.0     0.0    0  24.4        ok        -
+  3.0    3.0     309.9      0  0.78   0.3   37.2    35.5    0.37     0.0    0.0     0.0     0.0    0  30.7        ok        -
+  3.5    1.9   71161.9      0   1.0  93.6   40.4    37.5   16.75     0.0    0.0     0.0     0.0    0  35.6  SATURADO      CPU
+  4.0    1.9   89930.3      0   1.0  92.0   40.6    37.5   14.89     0.0    0.0     0.0     0.0    0  35.1  SATURADO      CPU
+  5.0   1.93  145001.3      0   1.0  93.9   40.6    37.6   16.28     0.0    0.0     0.0     0.0    0  35.7  SATURADO      CPU
+limites efetivos: cpu=1.0 cores, mem=256.0 Mi
+capacidade: ~3 rps (satura em 3.5 rps, gargalo: CPU)

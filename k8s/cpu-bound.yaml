@@ -1,0 +1,46 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cpu-bound
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cpu-bound
+  template:
+    metadata:
+      labels:
+        app: cpu-bound
+    spec:
+      containers:
+        - name: cpu-bound
+          image: matheusgaldinoo/cpu-bound:1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8001
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8001
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 500m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cpu-bound
+spec:
+  type: NodePort
+  selector:
+    app: cpu-bound
+  ports:
+    - port: 8001
+      targetPort: 8001
+      # Mesma porta publicada com --ports no minikube start
+      nodePort: 30001

@@ -1,0 +1,53 @@
+Name:         io-bound-max-cpu-1
+Namespace:    default
+Labels:       <none>
+Annotations:  <none>
+API Version:  autoscaling.k8s.io/v1
+Kind:         VerticalPodAutoscaler
+Metadata:
+  Creation Timestamp:  2026-12-08T23:13:11Z
+  Generation:          1
+  Resource Version:    1060939
+  UID:                 e82fad07-6548-498a-aa99-b1455892fda7
+Spec:
+  Resource Policy:
+    Container Policies:
+      Container Name:  io-bound
+      Controlled Resources:
+        cpu
+      Controlled Values:  RequestsAndLimits
+      Max Allowed:
+        Cpu:  1
+      Min Allowed:
+        Cpu:  100m
+  Target Ref:
+    API Version:  apps/v1
+    Kind:         Deployment
+    Name:         io-bound
+  Update Policy:
+    Update Mode:  Recreate
+Status:
+  Conditions:
+    Last Transition Time:  2026-12-08T23:14:11Z
+    Status:                True
+    Type:                  RecommendationProvided
+  Observed Generation:     1
+  Recommendation:
+    Container Recommendations:
+      Container Name:  io-bound
+      Lower Bound:
+        Cpu:  260m
+      Target:
+        Cpu:  813m
+      Uncapped Target:
+        Cpu:  813m
+      Upper Bound:
+        Cpu:  1
+Events:
+  Type    Reason      Age    From         Message
+  ----    ------      ----   ----         -------
+  Normal  EvictedPod  5m21s  vpa-updater  VPA Updater evicted Pod io-bound-865b6c4d56-sq87x to apply resource recommendation.
+NAME                           READY   STATUS    RESTARTS   AGE     IP             NODE       NOMINATED NODE   READINESS GATES
+cpu-bound-7754c7cc47-wlgr2     1/1     Running   0          147m    10.244.0.47    minikube   <none>           <none>
+io-bound-865b6c4d56-5n7sr      1/1     Running   0          5m22s   10.244.0.103   minikube   <none>           <none>
+memory-bound-fdfbdd455-5ddg6   1/1     Running   0          89m     10.244.0.71    minikube   <none>           <none>

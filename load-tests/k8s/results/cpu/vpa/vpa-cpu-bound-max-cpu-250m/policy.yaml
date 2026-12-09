@@ -1,0 +1,22 @@
+# O par de VPAs so difere no teto (maxAllowed). O limit acompanha o request na proporcao inicial (2x).
+apiVersion: autoscaling.k8s.io/v1
+kind: VerticalPodAutoscaler
+metadata:
+  name: cpu-bound-max-cpu-250m
+  namespace: default
+spec:
+  targetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: cpu-bound
+  updatePolicy:
+    updateMode: Recreate
+  resourcePolicy:
+    containerPolicies:
+      - containerName: cpu-bound
+        controlledValues: RequestsAndLimits
+        controlledResources: ["cpu"]
+        minAllowed:
+          cpu: 100m
+        maxAllowed:
+          cpu: 250m
